@@ -370,6 +370,20 @@ try {
             });
             jsonOut(200, ['ok' => true]);
 
+        case 'POST /api/expenses':
+            $in = readJsonBody();
+            $withAuth('admin', true, function (array &$d, int $ui) use ($in): void {
+                handleSaveExpense($d, $in, $d['users'][$ui]);
+            });
+            jsonOut(200, ['ok' => true]);
+
+        case 'POST /api/expenses/delete':
+            $in = readJsonBody();
+            $withAuth('admin', true, function (array &$d) use ($in): void {
+                removeByID($d['expenses'], (int)($in['id'] ?? 0));
+            });
+            jsonOut(200, ['ok' => true]);
+
         case 'POST /api/settings':
             $in = readJsonBody();
             $withAuth('admin', true, function (array &$d) use ($in): void {

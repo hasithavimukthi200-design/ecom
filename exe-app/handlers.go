@@ -1562,6 +1562,39 @@ func (a *App) deleteAd(w http.ResponseWriter, r *http.Request, u *User) (any, er
 	return nil, nil
 }
 
+func (a *App) saveExpense(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
+	s := a.st
+	var in Expense
+	if err := dec(r, &in); err != nil {
+		return nil, err
+	}
+	in.Title = strings.TrimSpace(in.Title)
+	if in.Title == "" {
+		return nil, bad("Enter expense description")
+	}
+	if in.Amount <= 0 {
+		return nil, bad("Enter the expense amount")
+	}
+	in.Date = firstNonEmpty(in.Date, today())
+	in.Category = firstNonEmpty(in.Category, "Other")
+	in.Method = validMethod(in.Method)
+	in.By = u.Name
+	if in.ID == 0 {
+		in.ID = s.nextID("expense")
+	}
+	upsertByID(&s.D.Expenses, in.ID, func(x *Expense) int { return x.ID }, in)
+	return nil, nil
+}
+
+func (a *App) deleteExpense(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
+	var in struct{ ID int }
+	if err := dec(r, &in); err != nil {
+		return nil, err
+	}
+	removeByID(&a.st.D.Expenses, in.ID, func(x *Expense) int { return x.ID })
+	return nil, nil
+}
+
 func (a *App) saveCode(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
 	s := a.st
 	var in DiscountCode
@@ -1620,9 +1653,7 @@ func (a *App) saveSettings(w http.ResponseWriter, r *http.Request, u *User) (any
 	if in.ThermalWidth != 58 {
 		in.ThermalWidth = 80
 	}
-	if in.LabelSize != "A5" {
-		in.LabelSize = "A6"
-	}
+	in.LabelSize = validLabelSize(in.LabelSize, "A6")
 	if in.DefaultLang != "si" {
 		in.DefaultLang = "en"
 	}
@@ -2026,6 +2057,23 @@ func (a *App) setBackupDir(w http.ResponseWriter, r *http.Request, u *User) (any
 	a.saveConfig()
 	a.syncCloudLocked()
 	return map[string]any{"ok": true, "backupDir": p}, nil
+}
+
+func validLabelSize(s, def string) string {
+	s = strings.TrimSpace(s)
+	switch s {
+	case "A6", "A5", "4x6", "100x100", "80x50", "58x40", "50x25", "40x30", "38x25":
+		return s
+	}
+	if parts := strings.Split(strings.ToLower(s), "x"); len(parts) == 2 {
+		var w, h int
+		if _, err1 := fmt.Sscanf(parts[0], "%d", &w); err1 == nil {
+			if _, err2 := fmt.Sscanf(parts[1], "%d", &h); err2 == nil && w >= 25 && w <= 250 && h >= 15 && h <= 300 {
+				return fmt.Sprintf("%dx%d", w, h)
+			}
+		}
+	}
+	return def
 }
 
 var _ = http.StatusOK

@@ -26,7 +26,7 @@ PAGES.invoices = {
     <div class="tw">${shown.length ? `<table><thead><tr><th>${t('Invoice')}</th><th>${t('Order')}</th><th>${t('Date')}</th><th>${t('Customer')}</th><th class="num">${t('Total')}</th><th class="num">${t('Paid')}</th><th class="num">${t('Balance')}</th><th>${t('Status')}</th><th></th></tr></thead><tbody>
     ${shown.map(o => {
       const bal = orderBal(o);
-      return `<tr class="click" data-open="${o.id}"><td>${o.invoiceNo ? `<b>${esc(o.invoiceNo)}</b>` : `<span class="muted">-</span>`}</td><td>${esc(o.no)}</td><td>${esc(o.invoiceDate || o.date)}</td><td>${esc(o.cName)}<div class="muted small">${esc(o.cPhone)}</div></td><td class="num">${money(o.total)}</td><td class="num">${money(o.paid)}</td><td class="num">${bal > 0.005 ? `<span class="badge b-bad">${money(bal)}</span>` : `<span class="badge b-ok">${t('Paid')}</span>`}</td><td>${stBadge(o.status)}</td><td class="num" data-stop>${o.invoiceNo ? `<button class="btn sm" data-pi="${o.id}">${t('Print')}</button> ` : `<button class="btn sm pri" data-iss="${o.id}">${t('Issue invoice')}</button> `}${bal > 0.005 && o.codStatus !== 'remitted' ? `<button class="btn sm pri" data-pay="${o.id}">${t('Pay')}</button>` : ''}</td></tr>`;
+      return `<tr class="click" data-open="${o.id}"><td>${o.invoiceNo ? `<b>${esc(o.invoiceNo)}</b>` : `<span class="muted">-</span>`}</td><td>${esc(o.no)}</td><td>${esc(o.invoiceDate || o.date)}</td><td>${esc(o.cName)}<div class="muted small">${esc(o.cPhone)}</div></td><td class="num">${money(o.total)}</td><td class="num">${money(o.paid)}</td><td class="num">${bal > 0.005 ? `<span class="badge b-bad">${money(bal)}</span>` : `<span class="badge b-ok">${t('Paid')}</span>`}</td><td>${stBadge(o.status)}</td><td class="num" data-stop>${o.invoiceNo ? `<button class="btn sm" data-pi="${o.id}">${t('Print')}</button> ` : `<button class="btn sm pri" data-iss="${o.id}">${t('Issue invoice')}</button> `}${bal > 0.005 && o.cPhone ? `<button class="btn sm" data-rem="${o.id}">${t('Remind')}</button> ` : ''}${bal > 0.005 && o.codStatus !== 'remitted' ? `<button class="btn sm pri" data-pay="${o.id}">${t('Pay')}</button>` : ''}</td></tr>`;
     }).join('')}</tbody></table>` : empty('Nothing to show.')}</div>
     ${list.length > shown.length ? `<div class="sp14 right"><button class="btn" id="inv-more">${t('Show more')}</button></div>` : ''}`;
   },
@@ -41,6 +41,7 @@ PAGES.invoices = {
       const r = await act(() => api('POST', '/api/orders/invoice', { id: +b.dataset.iss }), 'Invoice issued');
       if (r) { await reload(); printDoc('invoice', OX[b.dataset.iss]); }
     });
+    $$('[data-rem]', el).forEach(b => b.onclick = () => sendPaymentReminderWA(OX[b.dataset.rem]));
     $$('[data-pay]', el).forEach(b => b.onclick = () => paymentDlg(OX[b.dataset.pay], () => reload()));
   }
 };

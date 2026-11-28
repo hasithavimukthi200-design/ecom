@@ -241,6 +241,11 @@ function buildWorkbookBytes(array $d): string {
         $ad[] = [(string)$a['date'], (string)$a['channel'], (string)($a['campaign'] ?? ''), (float)($a['amount'] ?? 0), (string)($a['note'] ?? '')];
     }
 
+    $ex = [['Date', 'Category', 'Description', 'Amount', 'Method', 'Note', 'By']];
+    foreach ($d['expenses'] ?? [] as $e) {
+        $ex[] = [(string)$e['date'], (string)($e['category'] ?? 'Other'), (string)$e['title'], (float)($e['amount'] ?? 0), (string)($e['method'] ?? 'cash'), (string)($e['note'] ?? ''), (string)($e['by'] ?? '')];
+    }
+
     $dc = [['Code', 'Type', 'Value', 'Min order', 'Max uses', 'Used', 'Expiry', 'Active']];
     foreach ($d['codes'] ?? [] as $c) {
         $dc[] = [(string)$c['code'], (string)$c['type'], (float)($c['value'] ?? 0), (float)($c['minTotal'] ?? 0), (int)($c['maxUses'] ?? 0), (int)($c['used'] ?? 0), (string)($c['expiry'] ?? ''), !empty($c['active'])];
@@ -284,6 +289,7 @@ function buildWorkbookBytes(array $d): string {
         ['name' => 'COD Remittances', 'rows' => $rm],
         ['name' => 'Returns', 'rows' => $rt],
         ['name' => 'Ad Spend', 'rows' => $ad],
+        ['name' => 'Expenses', 'rows' => $ex],
         ['name' => 'Discount Codes', 'rows' => $dc],
         ['name' => 'Suppliers', 'rows' => $sup],
         ['name' => 'Purchase Orders', 'rows' => $poRows],

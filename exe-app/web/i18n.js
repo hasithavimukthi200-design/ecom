@@ -125,5 +125,15 @@ const SI = {
   'Update customer on WhatsApp': 'WhatsApp මගින් පාරිභෝගිකයාට දන්වන්න', 'Packed': 'ඇසුරුම් කළා', 'Delivered': 'බාර දුන්නා',
   'Place order': 'ඇණවුම දාන්න', 'Place & print label': 'දාන්න + ලේබලය මුද්‍රණය', 'Place & print invoice': 'දාන්න + ඉන්වොයිසිය', 'Place & print receipt': 'දාන්න + රිසිට්පත',
   'All items': 'සියලුම භාණ්ඩ', 'Cart': 'ඇණවුම් ලැයිස්තුව', 'Dispute': 'ගැටළුව (Dispute)', 'Dispute recorded': 'ගැටළුව සටහන් කළා',
-  'Returns & Disputes': 'ආපසු සහ ගැටළු'
+  'Returns & Disputes': 'ආපසු සහ ගැටළු',
+  // Smart Parser, Expenses, Courier CSV, Barcodes, Reminders
+  'Smart Paste (FB / WhatsApp message)': 'Smart Paste (FB / WhatsApp පණිවිඩය)',
+  'Auto-fill order': 'ස්වයංක්‍රීයව පුරවන්න',
+  'Auto-filled': 'ස්වයංක්‍රීයව පිරවුණා',
+  'Profit & Loss': 'ලාභ සහ අලාභ (P&L)', 'Business expenses': 'ව්‍යාපාරික වියදම්', 'True net profit': 'සැබෑ ශුද්ධ ලාභය',
+  'Operating profit': 'මෙහෙයුම් ලාභය', 'Add expense': 'වියදමක් එක් කරන්න', 'Total expenses': 'මුළු වියදම්',
+  'Export packed CSV (for courier)': 'Courier CSV බාගන්න', 'Import tracking CSV': 'Tracking CSV ඇතුළත් කරන්න',
+  'Print barcode stickers': 'Barcode ස්ටිකර් මුද්‍රණය', 'Remind': 'මතක් කරන්න',
+  'Packing / shipping label size (Barcode printer)': 'Packing / Shipping ලේබල් ප්‍රමාණය (Barcode Printer)',
+  'PAID': 'ගෙවා ඇත'
 };

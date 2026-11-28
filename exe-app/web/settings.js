@@ -20,9 +20,18 @@ PAGES.settings = {
   },
   tab_printing() {
     const s = S.settings;
-    return `<div class="row">${fld('Thermal receipt paper', `<select name="thermalWidth"><option value="80" ${s.thermalWidth === 80 ? 'selected' : ''}>80 mm</option><option value="58" ${s.thermalWidth === 58 ? 'selected' : ''}>58 mm</option></select>`)}${fld('Courier label size', `<select name="labelSize"><option value="A6" ${s.labelSize === 'A6' ? 'selected' : ''}>A6 (105 x 148 mm)</option><option value="A5" ${s.labelSize === 'A5' ? 'selected' : ''}>A5 (148 x 210 mm)</option></select>`)}${fld('Invoice heading', `<input name="invTitle" value="${esc(s.invTitle)}" maxlength="30">`)}</div>
+    const lblOpts = [
+      ['80x50', '80 x 50 mm (Barcode Printer)'],
+      ['58x40', '58 x 40 mm (Barcode Printer)'],
+      ['50x25', '50 x 25 mm (Mini Barcode Sticker)'],
+      ['100x100', '100 x 100 mm (Thermal Label)'],
+      ['4x6', '4 x 6 inch / 100 x 150 mm (Shipping Thermal)'],
+      ['A6', 'A6 (105 x 148 mm)'],
+      ['A5', 'A5 (148 x 210 mm)']
+    ];
+    return `<div class="row">${fld('Thermal receipt paper', `<select name="thermalWidth"><option value="80" ${s.thermalWidth === 80 ? 'selected' : ''}>80 mm</option><option value="58" ${s.thermalWidth === 58 ? 'selected' : ''}>58 mm</option></select>`)}${fld('Packing / shipping label size (Barcode printer)', `<select name="labelSize">${lblOpts.map(([k, l]) => `<option value="${k}" ${s.labelSize === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`)}${fld('Invoice heading', `<input name="invTitle" value="${esc(s.invTitle)}" maxlength="30">`)}</div>
     ${fld('Invoice / receipt footer text', `<textarea name="invFooter" rows="3">${esc(s.invFooter)}</textarea>`)}
-    <div class="hint">${t('In the print window choose your printer. For thermal printers set "Margins: None" if the browser adds extra space.')}</div>${this.saveBtn()}`;
+    <div class="hint">${t('In the print window choose your barcode/thermal printer and set "Margins: None" and Scale: 100%.')}</div>${this.saveBtn()}`;
   },
   tab_channels() {
     const s = S.settings;

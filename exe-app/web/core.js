@@ -44,7 +44,7 @@ async function act(fn, okMsg) {
 let VX = {}, CX = {}, KX = {}, OX = {}, LX = {}, POX = {}, PRX = {};
 function index() {
   // Go encodes empty slices as null - make them arrays
-  for (const k of ['products', 'orders', 'customers', 'suppliers', 'couriers', 'codes', 'returns', 'remits', 'ads', 'moves', 'purchaseOrders', 'purchases', 'users', 'locations']) S[k] = S[k] || [];
+  for (const k of ['products', 'orders', 'customers', 'suppliers', 'couriers', 'codes', 'returns', 'remits', 'ads', 'moves', 'purchaseOrders', 'purchases', 'expenses', 'users', 'locations']) S[k] = S[k] || [];
   S.stock = S.stock || {};
   S.products.forEach(p => { p.variants = p.variants || []; p.bundle = p.bundle || []; });
   S.orders.forEach(o => { o.lines = o.lines || []; o.payments = o.payments || []; o.history = o.history || []; });

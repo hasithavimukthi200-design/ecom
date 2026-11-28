@@ -205,6 +205,7 @@ func (a *App) state(u *User) map[string]any {
 		m["ads"] = d.Ads
 		m["purchaseOrders"] = d.PurchaseOrders
 		m["purchases"] = d.Purchases
+		m["expenses"] = d.Expenses
 		m["users"] = safeUsers(d.Users)
 		mv := d.Moves
 		if len(mv) > 800 {
@@ -237,6 +238,7 @@ func (a *App) state(u *User) map[string]any {
 	m["ads"] = []Ad{}
 	m["purchaseOrders"] = []PurchaseOrder{}
 	m["purchases"] = []Purchase{}
+	m["expenses"] = []Expense{}
 	m["users"] = []any{}
 	m["moves"] = []Move{}
 	return m
@@ -530,11 +532,13 @@ func (a *App) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/remit", a.h("admin", true, a.saveRemit))
 	mux.HandleFunc("POST /api/remit/delete", a.h("admin", true, a.deleteRemit))
 
-	// marketing, codes
+	// marketing, codes, expenses
 	mux.HandleFunc("POST /api/ads", a.h("admin", true, a.saveAd))
 	mux.HandleFunc("POST /api/ads/delete", a.h("admin", true, a.deleteAd))
 	mux.HandleFunc("POST /api/codes", a.h("admin", true, a.saveCode))
 	mux.HandleFunc("POST /api/codes/delete", a.h("admin", true, a.deleteCode))
+	mux.HandleFunc("POST /api/expenses", a.h("admin", true, a.saveExpense))
+	mux.HandleFunc("POST /api/expenses/delete", a.h("admin", true, a.deleteExpense))
 
 	// admin
 	mux.HandleFunc("POST /api/settings", a.h("admin", true, a.saveSettings))

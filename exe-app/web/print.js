@@ -109,26 +109,65 @@ function barcodeSVG(text, h) {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${x} ${h}" preserveAspectRatio="none" style="width:100%;height:${h}px" fill="#000">${rects.join('')}</svg>`;
 }
 
+function labelDim() {
+  const ls = S.settings.labelSize || 'A6';
+  const map = { A5: [148, 210], A6: [105, 148], '4x6': [100, 150], '100x100': [100, 100], '80x50': [80, 50], '58x40': [58, 40], '50x25': [50, 25] };
+  if (map[ls]) return { w: map[ls][0], h: map[ls][1], key: ls };
+  const m = String(ls).match(/^(\d{2,3})x(\d{2,3})$/i);
+  if (m) return { w: +m[1], h: +m[2], key: ls };
+  return { w: 105, h: 148, key: 'A6' };
+}
+
 function labelHTML(o) {
-  const s = S.settings, b = bizHead(), k = KX[o.courierId];
-  const big = s.labelSize === 'A5';
+  const b = bizHead(), k = KX[o.courierId];
+  const { h } = labelDim();
+  const mini = h <= 32, compact = !mini && h <= 65, big = h >= 180;
   const cod = o.payMethod === 'cod' && o.codAmount > 0;
   const code = o.waybill || o.no;
   const units = o.lines.reduce((a, l) => a + l.qty, 0);
+  if (mini) {
+    return `<div class="lb mini">
+    <div class="top"><b>${esc(o.cName)}</b><span>${esc(o.cPhone)}</span></div>
+    <div class="cod ${cod ? 'on' : ''}">${cod ? `COD ${money(o.codAmount)}` : t('PAID')} · ${esc(o.cCity || '')}</div>
+    <div class="bc">${barcodeSVG(code, 18)}<div class="ft"><b>${esc(code)}</b><span>${esc(o.no)} · ${units}${t('pcs')}</span></div></div></div>`;
+  }
+  if (compact) {
+    const addr = [o.cAddress, o.cCity].filter(Boolean).join(', ');
+    return `<div class="lb cmp">
+    <div class="top"><b>${esc(b.name)}</b><span>${k ? esc(k.name) : esc(o.date)}</span></div>
+    <div class="to"><div class="nm">${esc(o.cName)} <span class="ph">☎ ${esc(o.cPhone)}</span></div><div class="ad">${esc(addr)}</div></div>
+    <div class="cod ${cod ? 'on' : ''}">${cod ? `${t('COLLECT')}: ${money(o.codAmount)}` : t('PAID - DO NOT COLLECT')}</div>
+    <div class="bc">${barcodeSVG(code, h <= 42 ? 20 : 26)}<div class="ft"><span><b>${esc(code)}</b></span><span>${esc(o.no)} · ${units} ${t('pcs')}</span></div></div></div>`;
+  }
   return `<div class="lb ${big ? 'big' : ''}">
   <div class="top"><div><b>${esc(b.name)}</b><div class="m">${esc(b.addr).replace(/\n/g, ', ')} · ${esc(b.phone)}</div></div><div class="r">${k ? `<b>${esc(k.name)}</b>` : ''}<div class="m">${esc(o.date)}</div></div></div>
   <div class="to"><div class="m">${t('DELIVER TO')}</div><div class="nm">${esc(o.cName)}</div><div class="ad">${esc(o.cAddress).replace(/\n/g, '<br>')}</div><div class="ct">${esc(o.cCity)}</div><div class="ph">☎ ${esc(o.cPhone)}</div></div>
   <div class="cod ${cod ? 'on' : ''}">${cod ? `${t('COLLECT')}: ${money(o.codAmount)}` : t('PAID - DO NOT COLLECT')}</div>
-  <div class="bc">${barcodeSVG(code, big ? 70 : 52)}<div class="c b" style="letter-spacing:2px">${esc(code)}</div></div>
+  <div class="bc">${barcodeSVG(code, big ? 70 : h <= 105 ? 40 : 52)}<div class="c b" style="letter-spacing:2px">${esc(code)}</div></div>
   <div class="ft"><span>${t('Order')}: <b>${esc(o.no)}</b></span><span>${units} ${t('pcs')}</span>${o.channelRef ? `<span>${esc(o.channelRef)}</span>` : ''}</div></div>`;
 }
 function labelCSS() {
-  const big = S.settings.labelSize === 'A5';
-  return `@page{size:${big ? 'A5' : 'A6'};margin:4mm}.lb{border:2px solid #000;padding:8px;font-size:${big ? 13 : 11}px;height:${big ? '200mm' : '140mm'};display:flex;flex-direction:column;gap:8px}
-  .lb .top{display:flex;justify-content:space-between;gap:8px;border-bottom:1px solid #000;padding-bottom:6px}.m{color:#444;font-size:${big ? 11 : 9.5}px}
-  .to{flex:1}.nm{font-size:${big ? 26 : 20}px;font-weight:800;line-height:1.1;margin:2px 0}.ad{font-size:${big ? 18 : 14}px;line-height:1.25}.ct{font-size:${big ? 22 : 17}px;font-weight:800}.ph{font-size:${big ? 22 : 17}px;font-weight:800;margin-top:4px}
-  .cod{border:2px solid #000;text-align:center;padding:6px;font-weight:800;font-size:${big ? 22 : 17}px}.cod.on{background:#000;color:#fff}
-  .ft{display:flex;justify-content:space-between;gap:6px;border-top:1px solid #000;padding-top:5px}`;
+  const { w, h } = labelDim();
+  const mini = h <= 32, compact = !mini && h <= 65, med = !mini && !compact && h <= 110, big = h >= 180;
+  const mg = (mini || compact) ? 1.5 : 3;
+  const bw = w - mg * 2, bh = h - mg * 2;
+  if (mini) {
+    return `@page{size:${w}mm ${h}mm;margin:${mg}mm}.lb{width:${bw}mm;height:${bh}mm;border:1px solid #000;padding:1.5mm;display:flex;flex-direction:column;justify-content:space-between;overflow:hidden;font-size:7.5px}
+    .lb .top{display:flex;justify-content:space-between;gap:3px;font-size:8px;white-space:nowrap;overflow:hidden}.cod{border:1px solid #000;text-align:center;font-weight:800;font-size:8px;padding:1px}.cod.on{background:#000;color:#fff}
+    .ft{display:flex;justify-content:space-between;font-size:7px}`;
+  }
+  if (compact) {
+    return `@page{size:${w}mm ${h}mm;margin:${mg}mm}.lb{width:${bw}mm;height:${bh}mm;border:1.5px solid #000;padding:2mm;display:flex;flex-direction:column;justify-content:space-between;gap:1.5mm;overflow:hidden;font-size:8.5px}
+    .lb .top{display:flex;justify-content:space-between;gap:4px;border-bottom:1px solid #000;padding-bottom:1.5px;font-size:8px;white-space:nowrap;overflow:hidden}
+    .to{flex:1;overflow:hidden}.nm{font-size:${h <= 42 ? 10 : 11.5}px;font-weight:800;line-height:1.15}.ph{font-weight:800}.ad{font-size:${h <= 42 ? 8 : 9}px;line-height:1.2;margin-top:1px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+    .cod{border:1.5px solid #000;text-align:center;padding:2px;font-weight:800;font-size:${h <= 42 ? 9.5 : 11}px}.cod.on{background:#000;color:#fff}
+    .ft{display:flex;justify-content:space-between;gap:4px;font-size:7.5px;padding-top:1px}`;
+  }
+  return `@page{size:${w}mm ${h}mm;margin:${mg}mm}.lb{width:${bw}mm;height:${bh}mm;border:2px solid #000;padding:${med ? 4 : 7}px;font-size:${big ? 13 : med ? 10 : 11}px;display:flex;flex-direction:column;gap:${med ? 4 : 8}px;overflow:hidden}
+  .lb .top{display:flex;justify-content:space-between;gap:8px;border-bottom:1px solid #000;padding-bottom:5px}.m{color:#444;font-size:${big ? 11 : med ? 8.5 : 9.5}px}
+  .to{flex:1;overflow:hidden}.nm{font-size:${big ? 26 : med ? 16 : 20}px;font-weight:800;line-height:1.1;margin:2px 0}.ad{font-size:${big ? 18 : med ? 12 : 14}px;line-height:1.25}.ct{font-size:${big ? 22 : med ? 14 : 17}px;font-weight:800}.ph{font-size:${big ? 22 : med ? 14 : 17}px;font-weight:800;margin-top:3px}
+  .cod{border:2px solid #000;text-align:center;padding:${med ? 4 : 6}px;font-weight:800;font-size:${big ? 22 : med ? 15 : 17}px}.cod.on{background:#000;color:#fff}
+  .ft{display:flex;justify-content:space-between;gap:6px;border-top:1px solid #000;padding-top:4px}`;
 }
 
 function poHTML(po) {
@@ -214,4 +253,24 @@ function waText(o, kind) {
 function sendWA(o, kind) {
   if (!o.cPhone) { toast(t('This order has no phone number'), true); return; }
   window.open(waLink(o.cPhone, waText(o, kind)), '_blank');
+}
+
+function sendPaymentReminderWA(o) {
+  if (!o || !o.cPhone) { toast(t('This order has no phone number'), true); return; }
+  const s = S.settings, si = LANG === 'si', bal = Math.max(0, r2(o.total - (o.returnedValue || 0) - o.paid));
+  const inv = o.invoiceNo || o.no;
+  const msg = si
+    ? `ආයුබෝවන් ${o.cName}, ඔබගේ ඉන්වොයිසිය ${inv} (${o.no}) සඳහා ගෙවීමට ඇති ශේෂය ${money(bal)} කි. කරුණාකර ගෙවීම් සිදු කරන්න. ස්තූතියි! - ${s.businessName}`
+    : `Hello ${o.cName}, friendly reminder: balance due for ${inv} (${o.no}) is ${money(bal)}. Please arrange payment at your convenience. Thank you! - ${s.businessName}`;
+  window.open(waLink(o.cPhone, msg), '_blank');
+}
+
+function printBarcodeStickers(p, v, qty) {
+  const n = Math.min(200, Math.max(1, Math.floor(qty || 1)));
+  const code = (v.barcode || v.sku || '').trim();
+  if (!code) { toast(t('No SKU or barcode on this item'), true); return; }
+  const svg = barcodeSVG(code, 30);
+  const one = `<div class="stk"><div class="sn">${esc(p.name)}${v.attrs ? ' · ' + esc(v.attrs) : ''}</div><div class="sb">${svg}</div><div class="sf"><span>${esc(code)}</span><b>${esc(money(v.price))}</b></div></div>`;
+  const css = `@page{size:50mm 25mm;margin:1.5mm}.stk{width:47mm;height:22mm;display:flex;flex-direction:column;justify-content:space-between;page-break-after:always;font-size:9px;overflow:hidden}.sn{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sb{flex:1;display:flex;align-items:center}.sf{display:flex;justify-content:space-between;font-size:8.5px}`;
+  printHTML(`Barcode ${code}`, css, Array(n).fill(one).join(''));
 }

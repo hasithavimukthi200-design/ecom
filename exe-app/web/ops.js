@@ -13,7 +13,8 @@ PAGES.delivery = {
     const ready = S.orders.filter(o => !o.cancelled && o.status === 'packed').sort((a, b) => a.id - b.id);
     const transit = S.orders.filter(o => !o.cancelled && o.status === 'shipped').sort((a, b) => a.id - b.id);
     const tbl = (list, ship) => list.length ? `<div class="tw"><table><thead><tr><th>${t('Order')}</th><th>${t('Customer')}</th><th>${t('Courier')}</th><th class="num">COD</th><th>${t('Date')}</th><th></th></tr></thead><tbody>${list.map(o => `<tr><td><b>${esc(o.no)}</b></td><td>${esc(o.cName)}<div class="muted small">${esc(o.cCity)} · ${esc(o.cPhone)}</div></td><td>${KX[o.courierId] ? esc(KX[o.courierId].name) : '-'}${o.waybill ? `<div class="muted small">${esc(o.waybill)}</div>` : ''}</td><td class="num">${o.codAmount > 0 ? money(o.codAmount) : '-'}</td><td>${esc(o.date)}</td><td class="num"><button class="btn sm" data-view="${o.id}">${t('Open')}</button> ${ship ? `<button class="btn sm pri" data-ship="${o.id}">${t('Ship')}</button>` : `<button class="btn sm pri" data-deliv="${o.id}">${t('Delivered')}</button>`}</td></tr>`).join('')}</tbody></table></div>` : empty('Nothing here.');
-    return `<div class="card"><h2>${t('Packed - ready to hand over')} (${ready.length})</h2>${tbl(ready, true)}</div><div class="card sp14"><h2>${t('On the way')} (${transit.length})</h2>${tbl(transit, false)}</div>`;
+    return `${pageBar(`<button class="btn" id="q-exp">${t('Export packed CSV (for courier)')}</button><button class="btn" id="q-imp">${t('Import tracking CSV')}</button>`)}
+    <div class="card"><h2>${t('Packed - ready to hand over')} (${ready.length})</h2>${tbl(ready, true)}</div><div class="card sp14"><h2>${t('On the way')} (${transit.length})</h2>${tbl(transit, false)}</div>`;
   },
   tab_cod(u) {
     const pend = S.orders.filter(o => o.codStatus === 'pending' && o.status === 'delivered' && !o.cancelled);
@@ -43,8 +44,58 @@ PAGES.delivery = {
       for (const n of names) if (!S.couriers.find(c => c.name.toLowerCase() === n.toLowerCase())) await api('POST', '/api/couriers', { name: n, kind: 'courier', fee: 0, codPct: 0, active: true }).catch(() => {});
       await reload(); toast(t('Couriers added - set each one\'s fee'));
     };
+    const qe = $('#q-exp'); if (qe) qe.onclick = () => {
+      const ready = S.orders.filter(o => !o.cancelled && o.status === 'packed').sort((a, b) => a.id - b.id);
+      if (!ready.length) { toast(t('No packed orders to export'), true); return; }
+      const rows = [['Order No', 'Customer Name', 'Phone', 'Address', 'City', 'COD Amount', 'Items', 'Notes']].concat(ready.map(o => [
+        o.no, o.cName, o.cPhone, o.cAddress, o.cCity, o.payMethod === 'cod' ? o.codAmount : 0,
+        o.lines.map(l => `${l.name}${l.attrs ? ' ' + l.attrs : ''} x${l.qty}`).join('; '), o.notes
+      ]));
+      downloadCSV(`courier-dispatch-${today()}.csv`, rows);
+    };
+    const qi = $('#q-imp'); if (qi) qi.onclick = importTrackingDlg;
   }
 };
+
+function importTrackingDlg() {
+  const m = modal({
+    title: t('Import tracking numbers (CSV)'), size: 'mid',
+    body: `<p class="hint">${t('Upload a CSV with Order No and Waybill / Tracking No columns to mark packed orders as shipped in bulk.')}</p>
+    ${fld('Courier / rider', `<select id="tc">${S.couriers.filter(c => c.active).map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select>`)}
+    <input type="file" id="tf" accept=".csv,text/csv"><div id="tmap" class="sp14"></div><div id="tres"></div>`,
+    foot: `<button class="btn" data-c>${t('Close')}</button><button class="btn pri" data-ok disabled>${t('Update & mark shipped')}</button>`
+  });
+  m.q('[data-c]').onclick = m.close;
+  let rows = [], hdr = [];
+  m.q('#tf').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    const all = parseCSV(await f.text()); if (all.length < 2) { toast(t('The file is empty'), true); return; }
+    hdr = all[0].map(x => x.trim()); rows = all.slice(1);
+    const go = hdr.findIndex(h => /order|ref|no/i.test(h));
+    const gw = hdr.findIndex(h => /waybill|track|awb|cn/i.test(h));
+    const gf = hdr.findIndex(h => /fee|charge|cost/i.test(h));
+    const mk = (id, g, opt) => `<select id="${id}">${opt ? '<option value="">-</option>' : ''}${hdr.map((h, i) => `<option value="${i}" ${i === g ? 'selected' : ''}>${esc(h)}</option>`).join('')}</select>`;
+    m.q('#tmap').innerHTML = `<div class="row">${fld('Order No column', mk('t-o', Math.max(0, go)))}${fld('Tracking / Waybill column', mk('t-w', Math.max(0, gw)))}${fld('Courier fee (optional)', mk('t-f', gf, true))}</div><div class="hint">${rows.length} ${t('rows found')}</div>`;
+    m.q('[data-ok]').disabled = false;
+  };
+  m.q('[data-ok]').onclick = async () => {
+    const cid = +m.q('#tc').value;
+    if (!cid) { toast(t('Choose a courier / rider'), true); return; }
+    const co = +m.q('#t-o').value, cw = +m.q('#t-w').value, cf = m.q('#t-f').value === '' ? -1 : +m.q('#t-f').value;
+    let ok = 0, errs = [];
+    m.q('[data-ok]').disabled = true;
+    for (const r of rows) {
+      const no = (r[co] || '').trim(), wb = (r[cw] || '').trim(), fee = cf >= 0 ? num(r[cf]) : 0;
+      if (!no || !wb) continue;
+      const o = S.orders.find(x => x.no.toLowerCase() === no.toLowerCase() || (x.channelRef && x.channelRef.toLowerCase() === no.toLowerCase()));
+      if (!o) { errs.push(`${no}: not found`); continue; }
+      try { await api('POST', '/api/orders/status', { id: o.id, status: 'shipped', courierId: cid, waybill: wb, courierFee: fee }); ok++; }
+      catch (e) { errs.push(`${no}: ${e.message}`); }
+    }
+    await reload();
+    m.q('#tres').innerHTML = `<div class="card sp14" style="box-shadow:none"><b>${ok} ${t('orders marked as shipped')}</b>${errs.length ? `<div class="err-t">${errs.slice(0, 20).map(esc).join('<br>')}</div>` : ''}</div>`;
+  };
+}
 
 function courierEditDlg(id) {
   const c = id ? KX[id] : { id: 0, name: '', kind: 'courier', phone: '', fee: 0, codPct: 0, active: true, notes: '' };
@@ -187,10 +238,16 @@ function orderEconomics(o) {
   return { revenue, cogs, commission: o.commission, courier: o.courierFee || 0, refund };
 }
 
+const EXP_CATS = ['Packaging', 'Rent', 'Salary / Wages', 'Utilities / Internet', 'Fuel / Transport', 'Equipment', 'Other'];
+
 PAGES.reports = {
   title: 'Reports',
   render() {
-    const u = UI.reports || (UI.reports = { from: monthStart(), to: today() });
+    const u = UI.reports || (UI.reports = { tab: 'pl', from: monthStart(), to: today(), cat: '' });
+    if (!u.tab) u.tab = 'pl';
+    const tabs = [['pl', 'Profit & Loss'], ['expenses', 'Business expenses']];
+    const bar = `<div class="chips" style="margin-bottom:14px">${tabs.map(([k, l]) => `<button class="chip ${u.tab === k ? 'on' : ''}" data-rtab="${k}">${t(l)}</button>`).join('')}</div>`;
+    if (u.tab === 'expenses') return bar + this.tab_expenses(u);
     const os = periodOrders(u.from, u.to);
     const ch = {};
     S.settings.channels.forEach(c => ch[c.key] = { name: c.name, n: 0, rev: 0, cogs: 0, com: 0, cour: 0, ads: 0 });
@@ -199,6 +256,9 @@ PAGES.reports = {
     const rows = Object.values(ch).filter(c => c.n || c.ads);
     const tot = rows.reduce((a, c) => { for (const k of ['n', 'rev', 'cogs', 'com', 'cour', 'ads']) a[k] += c[k]; return a; }, { n: 0, rev: 0, cogs: 0, com: 0, cour: 0, ads: 0 });
     const profit = c => c.rev - c.cogs - c.com - c.cour - c.ads;
+    const exps = S.expenses.filter(e => e.date >= u.from && e.date <= u.to);
+    const expTot = exps.reduce((a, e) => a + e.amount, 0);
+    const trueNet = profit(tot) - expTot;
     // products
     const pr = {}; os.forEach(o => o.lines.forEach(l => { const k = l.variantId + '|' + l.name + '|' + l.attrs; const x = pr[k] || (pr[k] = { name: l.name + (l.attrs ? ' - ' + l.attrs : ''), qty: 0, rev: 0, cost: 0 }); x.qty += l.qty; x.rev += l.qty * l.price - l.discount; x.cost += l.qty * l.cost; }));
     const top = Object.values(pr).sort((a, b) => b.rev - a.rev).slice(0, 15);
@@ -212,12 +272,13 @@ PAGES.reports = {
     const canc = rangeAll.filter(o => o.cancelled), retd = S.returns.filter(r => r.date >= u.from && r.date <= u.to);
     const codOut = S.orders.filter(o => o.codStatus === 'pending' && o.status === 'delivered').reduce((a, o) => a + o.codAmount, 0);
     const pctf = (a, b) => b > 0 ? Math.round(a / b * 100) + '%' : '-';
-    return `${pageBar(`<label class="muted small">${t('From')} <input type="date" id="r-from" value="${u.from}"></label><label class="muted small">${t('To')} <input type="date" id="r-to" value="${u.to}"></label>
+    return `${bar}${pageBar(`<label class="muted small">${t('From')} <input type="date" id="r-from" value="${u.from}"></label><label class="muted small">${t('To')} <input type="date" id="r-to" value="${u.to}"></label>
       <button class="btn sm" data-q="today">${t('Today')}</button><button class="btn sm" data-q="week">${t('Last 7 days')}</button><button class="btn sm" data-q="month">${t('This month')}</button><button class="btn sm" data-q="30">${t('Last 30 days')}</button><span class="sp"></span><button class="btn" id="r-xl">${t('Download Excel (all data)')}</button>`)}
     <div class="grid gA"><div class="card kpi"><div class="l">${t('Orders')}</div><div class="n">${tot.n}</div></div><div class="card kpi"><div class="l">${t('Revenue (excl. VAT)')}</div><div class="n">${money(tot.rev)}</div></div>
-      <div class="card kpi ${profit(tot) < 0 ? 'bad' : 'ok'}"><div class="l">${t('Net profit')}</div><div class="n">${money(profit(tot))}</div><div class="d">${pctf(profit(tot), tot.rev)} ${t('margin')}</div></div>
-      <div class="card kpi"><div class="l">${t('Cancelled orders')}</div><div class="n">${canc.length}</div><div class="d">${pctf(canc.length, rangeAll.length)} ${t('of orders')}</div></div>
-      <div class="card kpi"><div class="l">${t('Returns / refunds')}</div><div class="n">${retd.length}</div><div class="d">${money(retd.reduce((a, r) => a + r.refund, 0))}</div></div></div>
+      <div class="card kpi"><div class="l">${t('Operating profit')}</div><div class="n">${money(profit(tot))}</div><div class="d">${pctf(profit(tot), tot.rev)} ${t('margin')}</div></div>
+      <div class="card kpi warn"><div class="l">${t('Business expenses')}</div><div class="n">${money(expTot)}</div><div class="d">${exps.length} ${t('entries')}</div></div>
+      <div class="card kpi ${trueNet < 0 ? 'bad' : 'ok'}"><div class="l">${t('True net profit')}</div><div class="n">${money(trueNet)}</div><div class="d">${pctf(trueNet, tot.rev)} ${t('after expenses')}</div></div>
+      <div class="card kpi"><div class="l">${t('Cancelled / Returns')}</div><div class="n">${canc.length} / ${retd.length}</div><div class="d">${money(retd.reduce((a, r) => a + r.refund, 0))} ${t('refunded')}</div></div></div>
     <div class="card sp14"><div class="flex"><h2 style="margin:0">${t('Profit by channel')}</h2><button class="link" id="x-ch" style="margin-left:auto">CSV</button></div><div class="tw sp8"><table><thead><tr><th>${t('Channel')}</th><th class="num">${t('Orders')}</th><th class="num">${t('Revenue')}</th><th class="num">${t('Cost of goods')}</th><th class="num">${t('Commission / fees')}</th><th class="num">${t('Courier cost')}</th><th class="num">${t('Ad spend')}</th><th class="num">${t('Net profit')}</th><th class="num">ROAS</th></tr></thead><tbody>
       ${rows.map(c => `<tr><td><b>${esc(c.name)}</b></td><td class="num">${c.n}</td><td class="num">${money(c.rev)}</td><td class="num">${money(c.cogs)}</td><td class="num">${money(c.com)}</td><td class="num">${money(c.cour)}</td><td class="num">${money(c.ads)}</td><td class="num"><b class="${profit(c) < 0 ? 'err-t' : ''}">${money(profit(c))}</b></td><td class="num">${c.ads > 0 ? (c.rev / c.ads).toFixed(1) + 'x' : '-'}</td></tr>`).join('') || `<tr><td colspan="9">${empty('No data for this period.')}</td></tr>`}
       <tr style="font-weight:700"><td>${t('Total')}</td><td class="num">${tot.n}</td><td class="num">${money(tot.rev)}</td><td class="num">${money(tot.cogs)}</td><td class="num">${money(tot.com)}</td><td class="num">${money(tot.cour)}</td><td class="num">${money(tot.ads)}</td><td class="num">${money(profit(tot))}</td><td></td></tr></tbody></table></div>
@@ -226,12 +287,39 @@ PAGES.reports = {
       <div class="card"><div class="flex"><h2 style="margin:0">${t('Sales by day')}</h2><button class="link" id="x-dy" style="margin-left:auto">CSV</button></div><div style="max-height:360px;overflow:auto"><table class="sp8"><thead><tr><th>${t('Date')}</th><th class="num">${t('Orders')}</th><th class="num">${t('Sales')}</th></tr></thead><tbody>${days.map(([d, x]) => `<tr><td>${d}</td><td class="num">${x.n}</td><td class="num">${money(x.v)}</td></tr>`).join('') || `<tr><td colspan="3">${empty('No data for this period.')}</td></tr>`}</tbody></table></div></div></div>
     <div class="grid g2 sp14"><div class="card kpi"><div class="l">${t('Stock value')} (${t('at cost')})</div><div class="n">${money(sv)}</div><div class="d">${t('retail value')} ${money(sr)}</div></div><div class="card kpi ${codOut ? 'warn' : ''}"><div class="l">${t('COD delivered, not yet received')}</div><div class="n">${money(codOut)}</div></div></div>`;
   },
-  mount() {
+  tab_expenses(u) {
+    const list = S.expenses.filter(e => e.date >= u.from && e.date <= u.to && (!u.cat || e.category === u.cat)).sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
+    const byCat = {}; list.forEach(e => { byCat[e.category] = (byCat[e.category] || 0) + e.amount; });
+    return `${pageBar(`<button class="btn pri" id="ex-new">+ ${t('Add expense')}</button><select id="ex-cat"><option value="">${t('All categories')}</option>${EXP_CATS.map(c => `<option ${u.cat === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select><span class="sp"></span><label class="muted small">${t('From')} <input type="date" id="r-from" value="${u.from}"></label><label class="muted small">${t('To')} <input type="date" id="r-to" value="${u.to}"></label>`)}
+    <div class="grid gA"><div class="card kpi warn"><div class="l">${t('Total expenses')}</div><div class="n">${money(list.reduce((a, x) => a + x.amount, 0))}</div></div>${Object.entries(byCat).map(([k, v]) => `<div class="card kpi"><div class="l">${esc(k)}</div><div class="n">${money(v)}</div></div>`).join('')}</div>
+    <div class="tw sp14">${list.length ? `<table><thead><tr><th>${t('Date')}</th><th>${t('Category')}</th><th>${t('Description')}</th><th>${t('Method')}</th><th class="num">${t('Amount')}</th><th>${t('Note')}</th></tr></thead><tbody>
+    ${list.map(e => `<tr class="click" data-ex="${e.id}"><td>${esc(e.date)}</td><td><span class="badge">${esc(e.category)}</span></td><td><b>${esc(e.title)}</b></td><td>${esc(payLabel(e.method))}</td><td class="num">${money(e.amount)}</td><td>${esc(e.note)}</td></tr>`).join('')}</tbody></table>` : empty('No expenses in this period.')}</div>`;
+  },
+  mount(el) {
     const u = UI.reports;
-    $('#r-from').onchange = e => { u.from = e.target.value; render(); }; $('#r-to').onchange = e => { u.to = e.target.value; render(); };
-    $$('[data-q]').forEach(b => b.onclick = () => { const k = b.dataset.q; u.to = today(); u.from = k === 'today' ? today() : k === 'week' ? addDays(today(), -6) : k === 'month' ? monthStart() : addDays(today(), -29); render(); });
-    $('#r-xl').onclick = () => { location.href = '/api/export.xlsx'; };
+    $$('[data-rtab]', el).forEach(b => b.onclick = () => { u.tab = b.dataset.rtab; render(); });
+    const rf = $('#r-from'); if (rf) rf.onchange = e => { u.from = e.target.value; render(); };
+    const rt = $('#r-to'); if (rt) rt.onchange = e => { u.to = e.target.value; render(); };
+    $$('[data-q]', el).forEach(b => b.onclick = () => { const k = b.dataset.q; u.to = today(); u.from = k === 'today' ? today() : k === 'week' ? addDays(today(), -6) : k === 'month' ? monthStart() : addDays(today(), -29); render(); });
+    const rxl = $('#r-xl'); if (rxl) rxl.onclick = () => { location.href = '/api/export.xlsx'; };
     const tbl = id => () => { const tb = $('#' + id).closest('.card').querySelector('table'); downloadCSV(id + '.csv', [...tb.rows].map(r => [...r.cells].map(c => c.innerText.trim()))); };
     ['x-ch', 'x-pr', 'x-dy'].forEach(id => { const b = $('#' + id); if (b) b.onclick = tbl(id); });
+    const ec = $('#ex-cat'); if (ec) ec.onchange = e => { u.cat = e.target.value; render(); };
+    const en = $('#ex-new'); if (en) en.onclick = () => expenseDlg();
+    $$('[data-ex]', el).forEach(r => r.onclick = () => expenseDlg(+r.dataset.ex));
   }
 };
+
+function expenseDlg(id) {
+  const x = id ? S.expenses.find(e => e.id === id) : { id: 0, date: today(), category: 'Packaging', title: '', amount: 0, method: 'cash', note: '' };
+  const m = modal({
+    title: id ? esc(x.title) : t('Add expense'),
+    body: `<div class="row">${fld('Date', `<input type="date" name="date" value="${esc(x.date)}">`)}${fld('Category', `<select name="category">${EXP_CATS.map(c => `<option ${x.category === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>`)}</div>
+    <div class="row">${fld('Description', `<input name="title" value="${esc(x.title)}" placeholder="e.g. Polybags, Internet bill...">`)}${fld('Amount', `<input name="amount" type="number" min="0" step="0.01" value="${x.amount || ''}">`)}</div>
+    <div class="row">${fld('Payment method', `<select name="method">${['cash', 'bank', 'card', 'online'].map(p => `<option value="${p}" ${x.method === p ? 'selected' : ''}>${esc(payLabel(p))}</option>`).join('')}</select>`)}${fld('Note', `<input name="note" value="${esc(x.note)}">`)}</div><div class="err-t" id="e"></div>`,
+    foot: `${id ? `<button class="btn bad" data-del style="margin-right:auto">${t('Delete')}</button>` : ''}<button class="btn" data-c>${t('Cancel')}</button><button class="btn pri" data-ok>${t('Save')}</button>`
+  });
+  m.q('[data-c]').onclick = m.close;
+  m.q('[data-ok]').onclick = async () => { const v = fv(m.el); v.id = x.id; v.amount = num(v.amount); try { await api('POST', '/api/expenses', v); m.close(); await reload(); toast(t('Saved')); } catch (e) { m.q('#e').textContent = e.message; } };
+  const d = m.q('[data-del]'); if (d) d.onclick = async () => { if (await confirmBox(t('Delete this expense?'))) { await api('POST', '/api/expenses/delete', { id: x.id }); m.close(); await reload(); } };
+}

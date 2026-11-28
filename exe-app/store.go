@@ -318,6 +318,17 @@ type Purchase struct {
 	By          string         `json:"by"`
 }
 
+type Expense struct {
+	ID       int     `json:"id"`
+	Date     string  `json:"date"`
+	Category string  `json:"category"`
+	Title    string  `json:"title"`
+	Amount   float64 `json:"amount"`
+	Method   string  `json:"method"`
+	Note     string  `json:"note"`
+	By       string  `json:"by"`
+}
+
 type User struct {
 	ID      int    `json:"id"`
 	Name    string `json:"name"`
@@ -348,6 +359,7 @@ type Data struct {
 	Moves          []Move          `json:"moves"`
 	PurchaseOrders []PurchaseOrder `json:"purchaseOrders"`
 	Purchases      []Purchase      `json:"purchases"`
+	Expenses       []Expense       `json:"expenses"`
 	Users          []User          `json:"users"`
 }
 

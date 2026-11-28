@@ -126,6 +126,7 @@ function defaultData(): array {
         'moves' => [],
         'purchaseOrders' => [],
         'purchases' => [],
+        'expenses' => [],
         'users' => [],
     ];
 }
@@ -140,7 +141,7 @@ function normalizeData(array $d): array {
     if (empty($d['settings']['invPrefix'])) $d['settings']['invPrefix'] = 'INV-';
     $d['seq'] = is_array($d['seq'] ?? null) ? $d['seq'] : [];
     $d['stock'] = is_array($d['stock'] ?? null) ? $d['stock'] : [];
-    foreach (['locations', 'products', 'customers', 'suppliers', 'couriers', 'codes', 'orders', 'returns', 'remits', 'ads', 'moves', 'purchaseOrders', 'purchases', 'users'] as $k) {
+    foreach (['locations', 'products', 'customers', 'suppliers', 'couriers', 'codes', 'orders', 'returns', 'remits', 'ads', 'moves', 'purchaseOrders', 'purchases', 'expenses', 'users'] as $k) {
         $d[$k] = array_values(is_array($d[$k] ?? null) ? $d[$k] : []);
     }
     return $d;
@@ -578,6 +579,7 @@ function buildAppState(array $d, array $u, Storage $storage): array {
         $m['ads'] = $d['ads'];
         $m['purchaseOrders'] = $d['purchaseOrders'];
         $m['purchases'] = $d['purchases'];
+        $m['expenses'] = $d['expenses'];
         $m['users'] = $safeUsers;
         $mv = $d['moves'];
         if (count($mv) > 800) {
@@ -613,6 +615,7 @@ function buildAppState(array $d, array $u, Storage $storage): array {
     $m['ads'] = [];
     $m['purchaseOrders'] = [];
     $m['purchases'] = [];
+    $m['expenses'] = [];
     $m['users'] = [];
     $m['moves'] = [];
     return $m;
@@ -2029,6 +2032,31 @@ function handleSaveAd(array &$d, array $in): void {
     ]);
 }
 
+function handleSaveExpense(array &$d, array $in, array $u): void {
+    $title = trim((string)($in['title'] ?? ''));
+    if ($title === '') {
+        throw bad('Enter expense description');
+    }
+    $amt = (float)($in['amount'] ?? 0);
+    if ($amt <= 0) {
+        throw bad('Enter the expense amount');
+    }
+    $id = (int)($in['id'] ?? 0);
+    if ($id === 0) {
+        $id = nextID($d, 'expense');
+    }
+    upsertByID($d['expenses'], $id, [
+        'id' => $id,
+        'date' => lseFirstNonEmpty((string)($in['date'] ?? ''), lseToday()),
+        'category' => lseFirstNonEmpty((string)($in['category'] ?? ''), 'Other'),
+        'title' => $title,
+        'amount' => $amt,
+        'method' => lseValidMethod((string)($in['method'] ?? 'cash')),
+        'note' => (string)($in['note'] ?? ''),
+        'by' => (string)$u['name'],
+    ]);
+}
+
 function handleSaveCode(array &$d, array $in): void {
     $code = strtoupper(trim((string)($in['code'] ?? '')));
     if ($code === '' || str_contains($code, ' ')) {
@@ -2075,7 +2103,14 @@ function handleSaveSettings(array &$d, array $in): void {
         throw bad('Business name is required');
     }
     $st['thermalWidth'] = ((int)($st['thermalWidth'] ?? 80) === 58) ? 58 : 80;
-    $st['labelSize'] = (($st['labelSize'] ?? '') === 'A5') ? 'A5' : 'A6';
+    $ls = trim((string)($st['labelSize'] ?? 'A6'));
+    if (in_array($ls, ['A6', 'A5', '4x6', '100x100', '80x50', '58x40', '50x25', '40x30', '38x25'], true)) {
+        $st['labelSize'] = $ls;
+    } elseif (preg_match('/^(\d{2,3})x(\d{2,3})$/i', $ls, $m) && (int)$m[1] >= 25 && (int)$m[1] <= 250 && (int)$m[2] >= 15 && (int)$m[2] <= 300) {
+        $st['labelSize'] = ((int)$m[1]) . 'x' . ((int)$m[2]);
+    } else {
+        $st['labelSize'] = 'A6';
+    }
     $st['defaultLang'] = (($st['defaultLang'] ?? '') === 'si') ? 'si' : 'en';
     $st['orderPrefix'] = lseFirstNonEmpty((string)($st['orderPrefix'] ?? ''), 'ORD-');
     $st['poPrefix'] = lseFirstNonEmpty((string)($st['poPrefix'] ?? ''), 'PO-');

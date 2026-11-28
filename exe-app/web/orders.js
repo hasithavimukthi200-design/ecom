@@ -207,6 +207,110 @@ function computeTotals(st) {
   return { sub, codeDisc, codeErr, pv, net: r2(net), vat, total };
 }
 
+const SL_CITIES = ['Colombo', 'Kandy', 'Galle', 'Gampaha', 'Negombo', 'Kurunegala', 'Matara', 'Kalutara', 'Ratnapura', 'Badulla', 'Anuradhapura', 'Jaffna', 'Batticaloa', 'Trincomalee', 'Kegalle', 'Panadura', 'Maharagama', 'Nugegoda', 'Dehiwala', 'Mount Lavinia', 'Wattala', 'Moratuwa', 'Kadawatha', 'Kiribathgoda', 'Malabe', 'Homagama', 'Avissawella', 'Piliyandala', 'Horana', 'Matale', 'Nuwara Eliya', 'Polonnaruwa', 'Ampara', 'Chilaw', 'Puttalam', 'Vavuniya', 'Mannar', 'Monaragala', 'Hambantota', 'Ratmalana', 'Kottawa', 'Ja-Ela', 'Ragama', 'Kandana', 'Kelaniya', 'Peliyagoda', 'Battaramulla', 'Rajagiriya', 'Boralesgamuwa', 'Thalawathugoda', 'Nawala', 'Kohuwala', 'Wellawatte', 'Bambalapitiya', 'Katunayake', 'Minuwangoda', 'Veyangoda', 'Kuliyapitiya', 'Tangalle', 'Weligama', 'Ambalangoda', 'Dambulla', 'Hatton', 'Bandarawela', 'Balangoda', 'Kalmunai', 'Pannipitiya', 'Athurugiriya', 'Kaduwela', 'Kolonnawa'];
+
+function parseChatOrder(raw) {
+  const txt = String(raw || '').trim();
+  if (!txt) return null;
+  let lines = txt.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  if (lines.length === 1 && txt.includes(',')) {
+    lines = txt.split(',').map(s => s.trim()).filter(Boolean);
+  }
+  let phone = '', name = '', address = '', city = '', channel = '', payMethod = '';
+  const items = [];
+  const lowTxt = txt.toLowerCase();
+  if (/\b(fb|facebook|messenger)\b/.test(lowTxt)) channel = 'facebook';
+  else if (/\b(wa|whatsapp)\b/.test(lowTxt)) channel = 'whatsapp';
+  else if (/\b(ig|insta|instagram)\b/.test(lowTxt)) channel = 'instagram';
+  if (/\b(cod|cash on delivery)\b/.test(lowTxt)) payMethod = 'cod';
+  else if (/\b(bank|transfer|slip)\b/.test(lowTxt)) payMethod = 'bank';
+  else if (/\b(card|visa|master)\b/.test(lowTxt)) payMethod = 'card';
+
+  const normPh = s => {
+    const d = s.replace(/\D/g, '');
+    if (d.startsWith('94') && d.length >= 11) return '0' + d.slice(2, 11);
+    if (d.length === 9 && /^[1-9]/.test(d)) return '0' + d;
+    if (d.length === 10 && d.startsWith('0')) return d;
+    return '';
+  };
+
+  const matchProduct = line => {
+    const clean = line.replace(/^(item|product|order)\s*[:\-]\s*/i, '').trim();
+    let qty = 1;
+    let qStr = clean;
+    const qm = clean.match(/(?:^|\s)(?:x|\*|qty[:\s]*)\s*(\d{1,2})\b|\b(\d{1,2})\s*(?:x|pcs?|units?|nos?)\b|\s(\d{1,2})$/i);
+    if (qm) {
+      qty = Math.max(1, parseInt(qm[1] || qm[2] || qm[3], 10) || 1);
+      qStr = clean.slice(0, qm.index).trim() || clean.replace(qm[0], '').trim();
+    }
+    const lc = qStr.toLowerCase();
+    if (!lc || lc.length < 2) return null;
+    let best = null, bestScore = 0;
+    for (const p of S.products) {
+      if (!p.active) continue;
+      for (const v of p.variants) {
+        if (v.sku && lc.includes(v.sku.toLowerCase())) return { p, v, qty };
+        if (v.barcode && lc.includes(v.barcode.toLowerCase())) return { p, v, qty };
+        const full = `${p.name} ${v.attrs}`.toLowerCase();
+        const tokens = full.split(/[\s\/\-]+/).filter(w => w.length >= 2);
+        const hit = tokens.filter(w => lc.includes(w)).length;
+        const score = tokens.length ? hit / tokens.length : 0;
+        if (hit >= 1 && score > bestScore && (hit >= 2 || full === lc || p.name.toLowerCase() === lc)) {
+          bestScore = score; best = { p, v, qty };
+        }
+      }
+    }
+    return bestScore >= 0.5 ? best : null;
+  };
+
+  const leftover = [];
+  for (const rawLine of lines) {
+    let ln = rawLine.replace(/[\u{1F300}-\u{1FAFF}]/gu, '').trim();
+    if (!ln || /^(hi+|hello+|hey+|good\s*(morning|afternoon|evening)|order\s*ekak|please\s*order)$/i.test(ln)) continue;
+
+    // Labeled fields
+    if (/^(name|customer|cust)\s*[:\-]/i.test(ln)) { name = ln.replace(/^(name|customer|cust)\s*[:\-]\s*/i, '').trim(); continue; }
+    if (/^(city|town|area)\s*[:\-]/i.test(ln)) { city = ln.replace(/^(city|town|area)\s*[:\-]\s*/i, '').trim(); continue; }
+    if (/^(address|addr|delivery(\s*address)?|location)\s*[:\-]/i.test(ln)) {
+      const a = ln.replace(/^(address|addr|delivery(\s*address)?|location)\s*[:\-]\s*/i, '').trim();
+      address = address ? address + ', ' + a : a;
+      continue;
+    }
+
+    // Phone check
+    const phMatch = ln.match(/(?:\+?94[\s-]?|0)?[1-9]\d[\s-]?\d{3}[\s-]?\d{4}/);
+    if (phMatch && !phone) {
+      const np = normPh(phMatch[0]);
+      if (np) {
+        phone = np;
+        const rest = ln.replace(phMatch[0], '').replace(/^(phone|tel|mobile|tp|contact)\s*[:\-]?\s*/i, '').trim();
+        if (!rest || rest.length < 2) continue;
+        ln = rest;
+      }
+    }
+
+    // Product match check
+    const prodHit = matchProduct(ln);
+    if (prodHit) {
+      items.push(prodHit);
+      continue;
+    }
+    if (/^(cod|cash on delivery|bank|bank transfer|card)$/i.test(ln)) continue;
+    leftover.push(ln);
+  }
+
+  for (const ln of leftover) {
+    if (!city) {
+      const cHit = SL_CITIES.find(c => new RegExp('\\b' + c.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&') + '\\b', 'i').test(ln));
+      if (cHit) city = cHit;
+    }
+    const looksAddr = /\d|\/|\b(no|rd|road|lane|ln|st|street|mw|mawatha|place|ave|garden|waththa|town|city)\b/i.test(ln);
+    if (!name && !looksAddr && ln.length <= 45) name = ln;
+    else address = address ? address + ', ' + ln : ln;
+  }
+  return { name, phone, address, city, channel, payMethod, items };
+}
+
 function orderForm(editId) {
   const ex = editId ? OX[editId] : null;
   const defLoc = ex ? ex.locId : (S.locations[0] || {}).id;
@@ -219,7 +323,11 @@ function orderForm(editId) {
   const defCh = ex ? ex.channel : (S.settings.channels[0] || {}).key;
   const cats = [...new Set(S.products.filter(p => p.active && p.category).map(p => p.category))].sort();
   let posCat = '', posQ = '';
-  const body = `<div class="grid" style="grid-template-columns:minmax(0,1.45fr) minmax(0,1.15fr);gap:16px" id="of">
+  const body = `<div class="card" style="box-shadow:none;margin-bottom:12px;padding:10px 14px">
+    <div class="flex wrap"><b style="font-size:13px">✨ ${t('Smart Paste (FB / WhatsApp message)')}</b><span class="muted small" id="chat-msg">${t('Paste customer message with name, phone, address & items to auto-fill')}</span></div>
+    <div class="flex wrap sp8"><textarea id="chat-in" rows="2" style="flex:1;min-width:240px" placeholder="${esc(t('e.g. Kamal Silva, 0771234567, 12 Temple Rd Kandy, Smart Watch x1, COD'))}"></textarea><button type="button" class="btn pri" id="chat-go">${t('Auto-fill order')}</button></div>
+  </div>
+  <div class="grid" style="grid-template-columns:minmax(0,1.45fr) minmax(0,1.15fr);gap:16px" id="of">
   <div>
     <div class="card" style="box-shadow:none"><h2>${t('Items')} (POS)</h2>
       <div class="flex wrap"><input id="iq" placeholder="${esc(t('Scan barcode, SKU or search item...'))}" autocomplete="off" style="flex:1;min-width:200px"></div>
@@ -254,6 +362,39 @@ function orderForm(editId) {
   const q = m.q, F = n => m.q(`[name=${n}]`);
   m.q('[data-c]').onclick = m.close;
   const locId = () => +F('locId').value;
+
+  const chatGo = q('#chat-go');
+  if (chatGo) chatGo.onclick = () => {
+    const parsed = parseChatOrder(q('#chat-in').value);
+    if (!parsed) { toast(t('Paste a WhatsApp or Facebook message first'), true); return; }
+    const hits = [];
+    if (parsed.phone) {
+      F('cPhone').value = parsed.phone; hits.push('Phone');
+      const existing = S.customers.find(c => (c.phone || '').replace(/\D/g, '').replace(/^94/, '0') === parsed.phone || (c.phone2 || '').replace(/\D/g, '').replace(/^94/, '0') === parsed.phone);
+      if (existing) {
+        st.customerId = existing.id;
+        if (!parsed.name) F('cName').value = existing.name;
+        if (!parsed.address && existing.address) F('cAddress').value = existing.address;
+        if (!parsed.city && existing.city) F('cCity').value = existing.city;
+        showCustWarn();
+      }
+    }
+    if (parsed.name) { F('cName').value = parsed.name; hits.push('Name'); }
+    if (parsed.address) { F('cAddress').value = parsed.address; hits.push('Address'); }
+    if (parsed.city) { F('cCity').value = parsed.city; hits.push('City'); }
+    if (parsed.channel && S.settings.channels.some(c => c.key === parsed.channel)) { F('channel').value = parsed.channel; }
+    if (parsed.payMethod && !ex) { F('payMethod').value = parsed.payMethod; st.autoPaid = true; }
+    if (parsed.items.length) {
+      for (const it of parsed.items) {
+        const ex1 = st.lines.find(l => l.variantId === it.v.id);
+        if (ex1) ex1.qty += it.qty;
+        else st.lines.push({ variantId: it.v.id, qty: it.qty, price: it.v.price, discount: 0, warranty: it.p.warrantyMonths });
+      }
+      hits.push(`${parsed.items.length} item(s)`);
+    }
+    draw();
+    q('#chat-msg').innerHTML = hits.length ? `<b style="color:var(--ok)">${t('Auto-filled')}: ${esc(hits.join(', '))}</b>` : `<span class="err-t">${t('Could not detect fields - check message format')}</span>`;
+  };
 
   // --- customer pick
   const cust = () => st.customerId ? CX[st.customerId] : null;

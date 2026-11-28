@@ -218,6 +218,10 @@ func (s *Store) workbook() ([]byte, error) {
 	for _, a := range d.Ads {
 		ad = append(ad, []any{a.Date, a.Channel, a.Campaign, a.Amount, a.Note})
 	}
+	ex := [][]any{{"Date", "Category", "Description", "Amount", "Method", "Note", "By"}}
+	for _, e := range d.Expenses {
+		ex = append(ex, []any{e.Date, e.Category, e.Title, e.Amount, e.Method, e.Note, e.By})
+	}
 	dc := [][]any{{"Code", "Type", "Value", "Min order", "Max uses", "Used", "Expiry", "Active"}}
 	for _, c := range d.Codes {
 		dc = append(dc, []any{c.Code, c.Type, c.Value, c.MinTotal, c.MaxUses, c.Used, c.Expiry, c.Active})
@@ -242,5 +246,5 @@ func (s *Store) workbook() ([]byte, error) {
 	for _, p := range d.Purchases {
 		pu = append(pu, []any{p.No, p.Date, p.PoNo, p.SupplierInv, supN[p.SupplierID], locName[p.LocID], p.Total, p.Paid, round2(p.Total - p.Paid), p.Note})
 	}
-	return buildXlsx([]Sheet{{"Orders", ord}, {"Invoices", inv}, {"Order Lines", lines}, {"Products", prod}, {"Stock", stock}, {"Customers", cust}, {"Couriers", cs}, {"COD Remittances", rm}, {"Returns", rt}, {"Ad Spend", ad}, {"Discount Codes", dc}, {"Suppliers", sup}, {"Purchase Orders", poRows}, {"Stock In (GRN)", pu}, {"Stock Movements", mv}})
+	return buildXlsx([]Sheet{{"Orders", ord}, {"Invoices", inv}, {"Order Lines", lines}, {"Products", prod}, {"Stock", stock}, {"Customers", cust}, {"Couriers", cs}, {"COD Remittances", rm}, {"Returns", rt}, {"Ad Spend", ad}, {"Expenses", ex}, {"Discount Codes", dc}, {"Suppliers", sup}, {"Purchase Orders", poRows}, {"Stock In (GRN)", pu}, {"Stock Movements", mv}})
 }

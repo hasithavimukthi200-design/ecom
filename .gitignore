@@ -1,6 +1,4 @@
-# Compiled Windows binaries & temporary files
-*.exe
-*.exe~
+# Compiled Windows temporary files
 *.tmp
 *.bak
 *.log

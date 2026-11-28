@@ -135,5 +135,13 @@ const SI = {
   'Export packed CSV (for courier)': 'Courier CSV බාගන්න', 'Import tracking CSV': 'Tracking CSV ඇතුළත් කරන්න',
   'Print barcode stickers': 'Barcode ස්ටිකර් මුද්‍රණය', 'Remind': 'මතක් කරන්න',
   'Packing / shipping label size (Barcode printer)': 'Packing / Shipping ලේබල් ප්‍රමාණය (Barcode Printer)',
-  'PAID': 'ගෙවා ඇත'
+  'PAID': 'ගෙවා ඇත',
+  // Quotations & Overdue Credit Alerts
+  'Quotations': 'මිල ගණන් (QUO)', 'Quotation': 'මිල ගණන (Quotation)', 'QUOTATION': 'මිල ගණන (QUOTATION)',
+  'New quotation': 'නව මිල ගණනක්', 'Open quotations': 'විවෘත මිල ගණන්', 'Accepted (ready to convert)': 'පිළිගත් (ඇණවුම් කිරීමට සූදානම්)',
+  'Converted to orders': 'ඇණවුම් බවට පත් කළ', 'Valid until': 'වලංගු දිනය', 'Expired': 'කල් ඉකුත් වී ඇත',
+  'Convert to order': 'ඇණවුමක් බවට පත් කරන්න', 'Convert & issue invoice': 'ඇණවුම + ඉන්වොයිසිය සාදන්න',
+  'Sent': 'යවා ඇත', 'Accepted': 'පිළිගත්තා', 'Converted': 'පරිවර්තනය කළා', 'Declined': 'ප්‍රතික්ෂේප කළා',
+  'Overdue credit / invoices': 'කල් ඉකුත් වූ ණය / ඉන්වොයිසි', 'Overdue': 'කල් ඉකුත්', 'OVERDUE': 'කල් ඉකුත්',
+  'Overdue payments': 'කල් ඉකුත් වූ ගෙවීම්', 'Payment due date': 'ගෙවිය යුතු අවසන් දිනය', 'Default credit terms (days)': 'පෙරනිමි ණය කාලය (දින)'
 };

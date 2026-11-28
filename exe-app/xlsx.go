@@ -170,9 +170,9 @@ func (s *Store) workbook() ([]byte, error) {
 			}
 		}
 	}
-	ord := [][]any{{"Order No", "Invoice No", "Invoice Date", "Date", "Channel", "Channel ref", "Customer", "Phone", "City", "Status", "Payment", "Subtotal", "Discounts", "VAT", "Shipping", "Total", "Paid", "Balance", "COD", "COD status", "Courier", "Waybill", "Courier fee", "Commission"}}
+	ord := [][]any{{"Order No", "Invoice No", "Invoice Date", "Due Date", "Date", "Channel", "Channel ref", "Customer", "Phone", "City", "Status", "Payment", "Subtotal", "Discounts", "VAT", "Shipping", "Total", "Paid", "Balance", "COD", "COD status", "Courier", "Waybill", "Courier fee", "Commission"}}
 	lines := [][]any{{"Order No", "Date", "SKU", "Item", "Variant", "Qty", "Price", "Line discount", "Unit cost", "Warranty (months)"}}
-	inv := [][]any{{"Invoice No", "Invoice Date", "Order No", "Customer", "Phone", "Subtotal", "Discounts", "VAT", "Shipping", "Total", "Paid", "Balance", "Status"}}
+	inv := [][]any{{"Invoice No", "Invoice Date", "Due Date", "Order No", "Customer", "Phone", "Subtotal", "Discounts", "VAT", "Shipping", "Total", "Paid", "Balance", "Status"}}
 	cour := map[int]string{}
 	for _, c := range d.Couriers {
 		cour[c.ID] = c.Name
@@ -180,9 +180,9 @@ func (s *Store) workbook() ([]byte, error) {
 	for _, o := range d.Orders {
 		bal := round2(o.Total - o.ReturnedValue - o.Paid)
 		disc := o.CodeDisc + o.ManualDisc + o.PointsValue
-		ord = append(ord, []any{o.No, o.InvoiceNo, o.InvoiceDate, o.Date, o.Channel, o.ChannelRef, o.CName, o.CPhone, o.CCity, o.Status, o.PayMethod, o.Subtotal, disc, o.Vat, o.Shipping, o.Total, o.Paid, bal, o.CodAmount, o.CodStatus, cour[o.CourierID], o.Waybill, o.CourierFee, o.Commission})
+		ord = append(ord, []any{o.No, o.InvoiceNo, o.InvoiceDate, o.DueDate, o.Date, o.Channel, o.ChannelRef, o.CName, o.CPhone, o.CCity, o.Status, o.PayMethod, o.Subtotal, disc, o.Vat, o.Shipping, o.Total, o.Paid, bal, o.CodAmount, o.CodStatus, cour[o.CourierID], o.Waybill, o.CourierFee, o.Commission})
 		if o.InvoiceNo != "" {
-			inv = append(inv, []any{o.InvoiceNo, o.InvoiceDate, o.No, o.CName, o.CPhone, o.Subtotal, disc, o.Vat, o.Shipping, o.Total, o.Paid, bal, o.Status})
+			inv = append(inv, []any{o.InvoiceNo, o.InvoiceDate, o.DueDate, o.No, o.CName, o.CPhone, o.Subtotal, disc, o.Vat, o.Shipping, o.Total, o.Paid, bal, o.Status})
 		}
 		for _, l := range o.Lines {
 			lines = append(lines, []any{o.No, o.Date, l.SKU, l.Name, l.Attrs, l.Qty, l.Price, l.Discount, l.Cost, l.Warranty})
@@ -246,5 +246,9 @@ func (s *Store) workbook() ([]byte, error) {
 	for _, p := range d.Purchases {
 		pu = append(pu, []any{p.No, p.Date, p.PoNo, p.SupplierInv, supN[p.SupplierID], locName[p.LocID], p.Total, p.Paid, round2(p.Total - p.Paid), p.Note})
 	}
-	return buildXlsx([]Sheet{{"Orders", ord}, {"Invoices", inv}, {"Order Lines", lines}, {"Products", prod}, {"Stock", stock}, {"Customers", cust}, {"Couriers", cs}, {"COD Remittances", rm}, {"Returns", rt}, {"Ad Spend", ad}, {"Expenses", ex}, {"Discount Codes", dc}, {"Suppliers", sup}, {"Purchase Orders", poRows}, {"Stock In (GRN)", pu}, {"Stock Movements", mv}})
+	qoRows := [][]any{{"Quotation No", "Date", "Valid Until", "Customer", "Phone", "Channel", "Status", "Order No", "Subtotal", "Discounts", "VAT", "Shipping", "Total", "Notes"}}
+	for _, q := range d.Quotations {
+		qoRows = append(qoRows, []any{q.No, q.Date, q.ValidUntil, q.CName, q.CPhone, q.Channel, q.Status, q.OrderNo, q.Subtotal, q.CodeDisc + q.ManualDisc, q.Vat, q.Shipping, q.Total, q.Notes})
+	}
+	return buildXlsx([]Sheet{{"Orders", ord}, {"Invoices", inv}, {"Quotations", qoRows}, {"Order Lines", lines}, {"Products", prod}, {"Stock", stock}, {"Customers", cust}, {"Couriers", cs}, {"COD Remittances", rm}, {"Returns", rt}, {"Ad Spend", ad}, {"Expenses", ex}, {"Discount Codes", dc}, {"Suppliers", sup}, {"Purchase Orders", poRows}, {"Stock In (GRN)", pu}, {"Stock Movements", mv}})
 }

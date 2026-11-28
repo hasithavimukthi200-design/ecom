@@ -14,8 +14,8 @@ PAGES.settings = {
     <div class="fld"><label>${t('Logo')}</label><div class="flex">${s.logo ? `<img src="${esc(s.logo)}" style="height:48px;background:#fff;border:1px solid var(--line);border-radius:6px">` : ''}<input type="file" id="logo" accept="image/*"><button class="link" id="logo-x">${t('Remove logo')}</button></div></div>
     <h2 class="sp14">${t('Currency & tax')}</h2><div class="row">${fld('Currency symbol', `<input name="currency" value="${esc(s.currency)}">`)}${fld('VAT registration no.', `<input name="vatNo" value="${esc(s.vatNo)}">`)}${fld('VAT rate %', `<input name="vatRate" type="number" min="0" max="100" step="0.01" value="${s.vatRate}">`)}</div>
     <label class="chk"><input type="checkbox" name="vatEnabled" ${s.vatEnabled ? 'checked' : ''}> ${t('Charge VAT on orders (shows as TAX INVOICE)')}</label><label class="chk"><input type="checkbox" name="vatInclusive" ${s.vatInclusive ? 'checked' : ''}> ${t('Prices already include VAT')}</label>
-    <h2 class="sp14">${t('Stock & warranty')}</h2><div class="row">${fld('Default warranty for new products (months)', `<input name="warrantyMonths" type="number" min="0" step="1" value="${s.warrantyMonths}">`)}${fld('Default language', `<select name="defaultLang"><option value="en" ${s.defaultLang === 'en' ? 'selected' : ''}>English</option><option value="si" ${s.defaultLang === 'si' ? 'selected' : ''}>සිංහල</option></select>`)}</div>
-    <div class="row">${fld('Order number prefix', `<input name="orderPrefix" value="${esc(s.orderPrefix)}">`)}${fld('PO prefix', `<input name="poPrefix" value="${esc(s.poPrefix || 'PO-')}">`)}${fld('GRN prefix', `<input name="grnPrefix" value="${esc(s.grnPrefix || 'GRN-')}">`)}${fld('Invoice prefix', `<input name="invPrefix" value="${esc(s.invPrefix || 'INV-')}">`)}</div>
+    <h2 class="sp14">${t('Stock & warranty')}</h2><div class="row">${fld('Default warranty for new products (months)', `<input name="warrantyMonths" type="number" min="0" step="1" value="${s.warrantyMonths}">`)}${fld('Default credit terms (days)', `<input name="creditDays" type="number" min="0" step="1" value="${s.creditDays ?? 14}">`)}${fld('Default language', `<select name="defaultLang"><option value="en" ${s.defaultLang === 'en' ? 'selected' : ''}>English</option><option value="si" ${s.defaultLang === 'si' ? 'selected' : ''}>සිංහල</option></select>`)}</div>
+    <div class="row">${fld('Order number prefix', `<input name="orderPrefix" value="${esc(s.orderPrefix)}">`)}${fld('Quotation prefix', `<input name="quoPrefix" value="${esc(s.quoPrefix || 'QUO-')}">`)}${fld('PO prefix', `<input name="poPrefix" value="${esc(s.poPrefix || 'PO-')}">`)}${fld('GRN prefix', `<input name="grnPrefix" value="${esc(s.grnPrefix || 'GRN-')}">`)}${fld('Invoice prefix', `<input name="invPrefix" value="${esc(s.invPrefix || 'INV-')}">`)}</div>
     <label class="chk"><input type="checkbox" name="allowNegative" ${s.allowNegative ? 'checked' : ''}> ${t('Allow selling when stock is 0 (stock goes negative)')}</label>${this.saveBtn()}`;
   },
   tab_printing() {
@@ -80,7 +80,7 @@ PAGES.settings = {
     const sb = $('#s-save');
     if (sb) sb.onclick = () => {
       const v = fv($('.card', el)), p = {};
-      const nums = ['vatRate', 'warrantyMonths', 'thermalWidth', 'loyaltyEarnPer', 'loyaltyValue'];
+      const nums = ['vatRate', 'warrantyMonths', 'creditDays', 'thermalWidth', 'loyaltyEarnPer', 'loyaltyValue'];
       for (const k in v) { if (k === '' ) continue; p[k] = nums.includes(k) ? num(v[k]) : v[k]; }
       if (u.tab === 'channels') {
         p.channels = $$('[data-ch]', el).map(r => { const i = +r.dataset.ch, o = S.settings.channels[i]; return { key: o.key, name: $('[data-k=name]', r).value, commission: num($('[data-k=commission]', r).value), fixedFee: num($('[data-k=fixedFee]', r).value) }; });

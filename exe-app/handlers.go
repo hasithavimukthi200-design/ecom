@@ -733,6 +733,7 @@ type OrderIn struct {
 	Waybill    string      `json:"waybill"`
 	CourierFee float64     `json:"courierFee"`
 	Notes        string      `json:"notes"`
+	DueDate      string      `json:"dueDate"`
 	Force        bool        `json:"force"`
 	IssueInvoice bool        `json:"issueInvoice"`
 }
@@ -930,6 +931,13 @@ func (a *App) buildOrder(in *OrderIn, old *Order, u *User) (*Order, func(), erro
 	if o.InvoiceNo == "" && (in.IssueInvoice || o.Status == "delivered") {
 		o.InvoiceNo = s.number("inv", firstNonEmpty(s.D.Settings.InvPrefix, "INV-"))
 		o.InvoiceDate = o.Date
+	}
+	if strings.TrimSpace(in.DueDate) != "" {
+		o.DueDate = strings.TrimSpace(in.DueDate)
+	} else if o.DueDate == "" && o.PayMethod == "credit" && s.D.Settings.CreditDays > 0 {
+		if dt, err := time.Parse("2006-01-02", o.Date); err == nil {
+			o.DueDate = dt.AddDate(0, 0, s.D.Settings.CreditDays).Format("2006-01-02")
+		}
 	}
 	s.refreshCod(o)
 	commit := func() {
@@ -1661,6 +1669,10 @@ func (a *App) saveSettings(w http.ResponseWriter, r *http.Request, u *User) (any
 	in.PoPrefix = firstNonEmpty(in.PoPrefix, "PO-")
 	in.GrnPrefix = firstNonEmpty(in.GrnPrefix, "GRN-")
 	in.InvPrefix = firstNonEmpty(in.InvPrefix, "INV-")
+	in.QuoPrefix = firstNonEmpty(in.QuoPrefix, "QUO-")
+	if in.CreditDays < 0 {
+		in.CreditDays = 0
+	}
 	if in.VatRate < 0 || in.VatRate > 100 {
 		return nil, bad("VAT rate must be between 0 and 100")
 	}
@@ -2074,6 +2086,199 @@ func validLabelSize(s, def string) string {
 		}
 	}
 	return def
+}
+
+// ---------- quotations ----------
+
+func (a *App) saveQuotation(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
+	s := a.st
+	var in Quotation
+	if err := dec(r, &in); err != nil {
+		return nil, err
+	}
+	if len(in.Lines) == 0 {
+		return nil, bad("Add at least one item to the quotation")
+	}
+	if !s.channelKnown(in.Channel) {
+		if len(s.D.Settings.Channels) > 0 {
+			in.Channel = s.D.Settings.Channels[0].Key
+		} else {
+			return nil, bad("Choose a sales channel")
+		}
+	}
+	loc := in.LocID
+	if loc == 0 && len(s.D.Locations) > 0 {
+		loc = s.D.Locations[0].ID
+	}
+	if s.locByID(loc) == nil {
+		return nil, bad("Choose a warehouse / location")
+	}
+	if in.Shipping < 0 {
+		return nil, bad("Shipping cannot be negative")
+	}
+	var old *Quotation
+	if in.ID != 0 {
+		old = s.quotationByID(in.ID)
+		if old == nil {
+			return nil, bad("Quotation not found")
+		}
+		if old.Status == "converted" {
+			return nil, bad("This quotation is already converted to an order")
+		}
+	}
+	var cust *Customer
+	if in.CustomerID != 0 {
+		cust = s.customerByID(in.CustomerID)
+		if cust == nil {
+			return nil, bad("Customer not found")
+		}
+	} else if p := s.customerByPhone(in.CPhone); p != nil {
+		cust = p
+	}
+	name := strings.TrimSpace(in.CName)
+	if cust != nil {
+		name = firstNonEmpty(name, cust.Name)
+		in.CustomerID = cust.ID
+		in.CPhone = firstNonEmpty(in.CPhone, cust.Phone)
+		in.CAddress = firstNonEmpty(in.CAddress, cust.Address)
+		in.CCity = firstNonEmpty(in.CCity, cust.City)
+	}
+	if name == "" {
+		return nil, bad("Customer name is required")
+	}
+	in.CName = name
+	var lines []OrderLine
+	for _, l := range in.Lines {
+		ref, ok := s.vidx[l.VariantID]
+		if !ok {
+			return nil, bad("An item on this quotation no longer exists")
+		}
+		w := l.Warranty
+		if w == 0 {
+			w = ref.P.WarrantyMonths
+		}
+		lines = append(lines, OrderLine{
+			VariantID: l.VariantID, Name: ref.P.Name, SKU: ref.V.SKU, Attrs: ref.V.Attrs,
+			Qty: l.Qty, Price: l.Price, Discount: l.Discount, Cost: s.unitCost(l.VariantID), Warranty: w,
+		})
+	}
+	tmp := Order{Lines: lines, Code: strings.TrimSpace(in.Code), ManualDisc: in.ManualDisc, Shipping: in.Shipping, Channel: in.Channel}
+	if err := s.compute(&tmp); err != nil {
+		return nil, err
+	}
+	st := in.Status
+	if st != "sent" && st != "accepted" && st != "declined" {
+		st = "draft"
+	}
+	if old != nil {
+		in.ID, in.No, in.Created, in.By = old.ID, old.No, old.Created, old.By
+	} else {
+		in.ID = s.nextID("quotation")
+		in.No = s.number("quo", firstNonEmpty(s.D.Settings.QuoPrefix, "QUO-"))
+		in.Created = nowStr()
+		in.By = u.Name
+	}
+	in.Date = firstNonEmpty(in.Date, today())
+	in.LocID = loc
+	in.Lines = lines
+	in.Subtotal = tmp.Subtotal
+	in.Code = tmp.Code
+	in.CodeDisc = tmp.CodeDisc
+	in.ManualDisc = tmp.ManualDisc
+	in.Vat = tmp.Vat
+	in.Total = tmp.Total
+	in.Status = st
+	upsertByID(&s.D.Quotations, in.ID, func(x *Quotation) int { return x.ID }, in)
+	return map[string]any{"id": in.ID, "no": in.No}, nil
+}
+
+func (a *App) quotationStatus(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
+	var in struct {
+		ID     int
+		Status string
+	}
+	if err := dec(r, &in); err != nil {
+		return nil, err
+	}
+	q := a.st.quotationByID(in.ID)
+	if q == nil {
+		return nil, bad("Quotation not found")
+	}
+	if q.Status == "converted" {
+		return nil, bad("This quotation is already converted to an order")
+	}
+	if in.Status != "draft" && in.Status != "sent" && in.Status != "accepted" && in.Status != "declined" {
+		return nil, bad("Invalid quotation status")
+	}
+	q.Status = in.Status
+	return nil, nil
+}
+
+func (a *App) convertQuotation(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
+	s := a.st
+	var in struct {
+		ID           int     `json:"id"`
+		PayMethod    string  `json:"payMethod"`
+		Paid         float64 `json:"paid"`
+		Status       string  `json:"status"`
+		DueDate      string  `json:"dueDate"`
+		IssueInvoice bool    `json:"issueInvoice"`
+	}
+	if err := dec(r, &in); err != nil {
+		return nil, err
+	}
+	var out *Order
+	err := s.atomic(func() error {
+		q := s.quotationByID(in.ID)
+		if q == nil {
+			return bad("Quotation not found")
+		}
+		if q.Status == "converted" {
+			return bad("This quotation is already converted to order %s", q.OrderNo)
+		}
+		if q.Status == "declined" {
+			return bad("Cannot convert a declined quotation")
+		}
+		oi := OrderIn{
+			Date: today(), Channel: q.Channel, ChannelRef: q.No,
+			CustomerID: q.CustomerID, CName: q.CName, CPhone: q.CPhone, CAddress: q.CAddress, CCity: q.CCity,
+			LocID: q.LocID, Lines: q.Lines, Code: q.Code, ManualDisc: q.ManualDisc, Shipping: q.Shipping,
+			PayMethod: firstNonEmpty(in.PayMethod, "credit"), Paid: in.Paid,
+			Status: firstNonEmpty(in.Status, "confirmed"), DueDate: in.DueDate,
+			Notes: q.Notes, Force: true, IssueInvoice: in.IssueInvoice,
+		}
+		o, commit, err := a.buildOrder(&oi, nil, u)
+		if err != nil {
+			return err
+		}
+		commit()
+		s.D.Orders = append(s.D.Orders, *o)
+		out = &s.D.Orders[len(s.D.Orders)-1]
+		q.Status = "converted"
+		q.OrderID = out.ID
+		q.OrderNo = out.No
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"id": out.ID, "no": out.No, "invoiceNo": out.InvoiceNo}, nil
+}
+
+func (a *App) deleteQuotation(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
+	var in struct{ ID int }
+	if err := dec(r, &in); err != nil {
+		return nil, err
+	}
+	q := a.st.quotationByID(in.ID)
+	if q == nil {
+		return nil, bad("Quotation not found")
+	}
+	if q.Status == "converted" {
+		return nil, bad("Cannot delete a converted quotation")
+	}
+	removeByID(&a.st.D.Quotations, in.ID, func(x *Quotation) int { return x.ID })
+	return nil, nil
 }
 
 var _ = http.StatusOK

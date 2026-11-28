@@ -87,6 +87,8 @@ function defaultSettings(): array {
         'poPrefix' => 'PO-',
         'grnPrefix' => 'GRN-',
         'invPrefix' => 'INV-',
+        'quoPrefix' => 'QUO-',
+        'creditDays' => 14,
         'channels' => [
             ['key' => 'website', 'name' => 'Website', 'commission' => 0.0, 'fixedFee' => 0.0],
             ['key' => 'facebook', 'name' => 'Facebook', 'commission' => 0.0, 'fixedFee' => 0.0],
@@ -126,6 +128,7 @@ function defaultData(): array {
         'moves' => [],
         'purchaseOrders' => [],
         'purchases' => [],
+        'quotations' => [],
         'expenses' => [],
         'users' => [],
     ];
@@ -139,9 +142,10 @@ function normalizeData(array $d): array {
     if (empty($d['settings']['poPrefix'])) $d['settings']['poPrefix'] = 'PO-';
     if (empty($d['settings']['grnPrefix'])) $d['settings']['grnPrefix'] = 'GRN-';
     if (empty($d['settings']['invPrefix'])) $d['settings']['invPrefix'] = 'INV-';
+    if (empty($d['settings']['quoPrefix'])) $d['settings']['quoPrefix'] = 'QUO-';
     $d['seq'] = is_array($d['seq'] ?? null) ? $d['seq'] : [];
     $d['stock'] = is_array($d['stock'] ?? null) ? $d['stock'] : [];
-    foreach (['locations', 'products', 'customers', 'suppliers', 'couriers', 'codes', 'orders', 'returns', 'remits', 'ads', 'moves', 'purchaseOrders', 'purchases', 'expenses', 'users'] as $k) {
+    foreach (['locations', 'products', 'customers', 'suppliers', 'couriers', 'codes', 'orders', 'returns', 'remits', 'ads', 'moves', 'purchaseOrders', 'purchases', 'quotations', 'expenses', 'users'] as $k) {
         $d[$k] = array_values(is_array($d[$k] ?? null) ? $d[$k] : []);
     }
     return $d;
@@ -314,6 +318,15 @@ function poIdxByID(array $d, int $id): ?int {
 function purchaseIdxByID(array $d, int $id): ?int {
     foreach ($d['purchases'] as $i => $p) {
         if ((int)$p['id'] === $id) {
+            return $i;
+        }
+    }
+    return null;
+}
+
+function quotationIdxByID(array $d, int $id): ?int {
+    foreach ($d['quotations'] as $i => $q) {
+        if ((int)$q['id'] === $id) {
             return $i;
         }
     }
@@ -564,6 +577,7 @@ function buildAppState(array $d, array $u, Storage $storage): array {
         'couriers' => $d['couriers'],
         'codes' => $d['codes'],
         'returns' => $d['returns'],
+        'quotations' => $d['quotations'],
         'app' => [
             'name' => LSE_APP_NAME,
             'version' => LSE_APP_VERSION,
@@ -1282,7 +1296,7 @@ function buildOrderAndCommit(array &$d, array $in, ?array $old, array $u): array
     }
 
     $o = $old !== null ? $old : [
-        'id' => 0, 'no' => '', 'invoiceNo' => '', 'invoiceDate' => '', 'date' => '', 'created' => lseNowStr(), 'channel' => '', 'channelRef' => '',
+        'id' => 0, 'no' => '', 'invoiceNo' => '', 'invoiceDate' => '', 'dueDate' => '', 'date' => '', 'created' => lseNowStr(), 'channel' => '', 'channelRef' => '',
         'customerId' => 0, 'cName' => '', 'cPhone' => '', 'cAddress' => '', 'cCity' => '', 'locId' => 0,
         'lines' => [], 'subtotal' => 0.0, 'codeDisc' => 0.0, 'code' => '', 'manualDisc' => 0.0,
         'pointsUsed' => 0.0, 'pointsValue' => 0.0, 'vat' => 0.0, 'shipping' => 0.0, 'total' => 0.0,
@@ -1428,6 +1442,13 @@ function buildOrderAndCommit(array &$d, array $in, ?array $old, array $u): array
     if (empty($o['invoiceNo']) && (!empty($in['issueInvoice']) || ($o['status'] ?? '') === 'delivered')) {
         $o['invoiceNo'] = nextNumber($d, 'inv', lseFirstNonEmpty((string)($d['settings']['invPrefix'] ?? ''), 'INV-'));
         $o['invoiceDate'] = $o['date'];
+    }
+    $dueIn = trim((string)($in['dueDate'] ?? ''));
+    if ($dueIn !== '') {
+        $o['dueDate'] = $dueIn;
+    } elseif (empty($o['dueDate']) && $o['payMethod'] === 'credit' && (int)($d['settings']['creditDays'] ?? 0) > 0) {
+        $days = (int)$d['settings']['creditDays'];
+        $o['dueDate'] = date('Y-m-d', strtotime($o['date'] . " +{$days} days"));
     }
     refreshCod($o);
 
@@ -2116,6 +2137,8 @@ function handleSaveSettings(array &$d, array $in): void {
     $st['poPrefix'] = lseFirstNonEmpty((string)($st['poPrefix'] ?? ''), 'PO-');
     $st['grnPrefix'] = lseFirstNonEmpty((string)($st['grnPrefix'] ?? ''), 'GRN-');
     $st['invPrefix'] = lseFirstNonEmpty((string)($st['invPrefix'] ?? ''), 'INV-');
+    $st['quoPrefix'] = lseFirstNonEmpty((string)($st['quoPrefix'] ?? ''), 'QUO-');
+    $st['creditDays'] = max(0, (int)($st['creditDays'] ?? 14));
     $st['vatRate'] = (float)($st['vatRate'] ?? 0);
     if ($st['vatRate'] < 0 || $st['vatRate'] > 100) {
         throw bad('VAT rate must be between 0 and 100');
@@ -2230,4 +2253,180 @@ function handleSaveUser(array &$d, array $in): void {
         $d['users'][$targetIdx]['salt'] = $salt;
         $d['users'][$targetIdx]['hash'] = lseHashPw($pw, $salt);
     }
+}
+
+function handleSaveQuotation(array &$d, array $in, array $u): array {
+    $vidx = reindexVidx($d);
+    $linesIn = is_array($in['lines'] ?? null) ? array_values($in['lines']) : [];
+    if (count($linesIn) === 0) {
+        throw bad('Add at least one item to the quotation');
+    }
+    $ch = (string)($in['channel'] ?? '');
+    if (!channelKnown($d, $ch)) {
+        if (!empty($d['settings']['channels'][0]['key'])) {
+            $ch = (string)$d['settings']['channels'][0]['key'];
+        } else {
+            throw bad('Choose a sales channel');
+        }
+    }
+    $loc = (int)($in['locId'] ?? 0);
+    if ($loc === 0 && count($d['locations']) > 0) {
+        $loc = (int)$d['locations'][0]['id'];
+    }
+    if (locByID($d, $loc) === null) {
+        throw bad('Choose a warehouse / location');
+    }
+    $ship = (float)($in['shipping'] ?? 0);
+    if ($ship < 0) {
+        throw bad('Shipping cannot be negative');
+    }
+    $id = (int)($in['id'] ?? 0);
+    $old = null;
+    if ($id !== 0) {
+        $qi = quotationIdxByID($d, $id);
+        if ($qi === null) {
+            throw bad('Quotation not found');
+        }
+        $old = $d['quotations'][$qi];
+        if (($old['status'] ?? '') === 'converted') {
+            throw bad('This quotation is already converted to an order');
+        }
+    }
+    $custIdx = null;
+    $inCustID = (int)($in['customerId'] ?? 0);
+    $inPhone = (string)($in['cPhone'] ?? '');
+    if ($inCustID !== 0) {
+        $custIdx = customerIdxByID($d, $inCustID);
+        if ($custIdx === null) {
+            throw bad('Customer not found');
+        }
+    } else {
+        $custIdx = customerIdxByPhone($d, $inPhone);
+    }
+    $cust = $custIdx !== null ? $d['customers'][$custIdx] : null;
+    $name = trim((string)($in['cName'] ?? ''));
+    if ($cust !== null) {
+        $name = lseFirstNonEmpty($name, (string)$cust['name']);
+    }
+    if ($name === '') {
+        throw bad('Customer name is required');
+    }
+    $cPhone = lseFirstNonEmpty(trim($inPhone), $cust ? (string)($cust['phone'] ?? '') : '');
+    $cAddress = lseFirstNonEmpty(trim((string)($in['cAddress'] ?? '')), $cust ? (string)($cust['address'] ?? '') : '');
+    $cCity = lseFirstNonEmpty(trim((string)($in['cCity'] ?? '')), $cust ? (string)($cust['city'] ?? '') : '');
+
+    $lines = [];
+    foreach ($linesIn as $l) {
+        $vid = (int)($l['variantId'] ?? 0);
+        if (!isset($vidx[$vid])) {
+            throw bad('An item on this quotation no longer exists');
+        }
+        [$pi, $vi] = $vidx[$vid];
+        $p = $d['products'][$pi];
+        $v = $p['variants'][$vi];
+        $w = (int)($l['warranty'] ?? 0);
+        if ($w === 0) {
+            $w = (int)($p['warrantyMonths'] ?? 0);
+        }
+        $lines[] = [
+            'variantId' => $vid, 'name' => $p['name'], 'sku' => $v['sku'], 'attrs' => $v['attrs'] ?? '',
+            'qty' => (int)($l['qty'] ?? 0), 'price' => (float)($l['price'] ?? 0),
+            'discount' => (float)($l['discount'] ?? 0), 'cost' => unitCostOf($d, $vidx, $vid), 'warranty' => $w,
+        ];
+    }
+    $tmp = [
+        'no' => '', 'lines' => $lines, 'code' => trim((string)($in['code'] ?? '')),
+        'manualDisc' => (float)($in['manualDisc'] ?? 0), 'pointsUsed' => 0.0, 'shipping' => $ship, 'channel' => $ch,
+    ];
+    computeOrder($d, $tmp);
+
+    $st = in_array($in['status'] ?? '', ['sent', 'accepted', 'declined'], true) ? $in['status'] : 'draft';
+    $q = [
+        'id' => $old !== null ? (int)$old['id'] : nextID($d, 'quotation'),
+        'no' => $old !== null ? (string)$old['no'] : nextNumber($d, 'quo', lseFirstNonEmpty((string)($d['settings']['quoPrefix'] ?? ''), 'QUO-')),
+        'date' => lseFirstNonEmpty((string)($in['date'] ?? ''), lseToday()),
+        'validUntil' => (string)($in['validUntil'] ?? ''),
+        'channel' => $ch,
+        'customerId' => $cust ? (int)$cust['id'] : 0,
+        'cName' => $name,
+        'cPhone' => $cPhone,
+        'cAddress' => $cAddress,
+        'cCity' => $cCity,
+        'locId' => $loc,
+        'lines' => $lines,
+        'subtotal' => $tmp['subtotal'],
+        'code' => $tmp['code'],
+        'codeDisc' => $tmp['codeDisc'],
+        'manualDisc' => $tmp['manualDisc'],
+        'vat' => $tmp['vat'],
+        'shipping' => $ship,
+        'total' => $tmp['total'],
+        'status' => $st,
+        'orderId' => 0,
+        'orderNo' => '',
+        'notes' => (string)($in['notes'] ?? ''),
+        'by' => $old !== null ? (string)$old['by'] : (string)$u['name'],
+        'created' => $old !== null ? (string)$old['created'] : lseNowStr(),
+    ];
+    upsertByID($d['quotations'], $q['id'], $q);
+    return ['id' => $q['id'], 'no' => $q['no']];
+}
+
+function handleQuotationStatus(array &$d, array $in): void {
+    $qi = quotationIdxByID($d, (int)($in['id'] ?? 0));
+    if ($qi === null) {
+        throw bad('Quotation not found');
+    }
+    if (($d['quotations'][$qi]['status'] ?? '') === 'converted') {
+        throw bad('This quotation is already converted to an order');
+    }
+    $st = (string)($in['status'] ?? '');
+    if (!in_array($st, ['draft', 'sent', 'accepted', 'declined'], true)) {
+        throw bad('Invalid quotation status');
+    }
+    $d['quotations'][$qi]['status'] = $st;
+}
+
+function handleConvertQuotation(array &$d, array $in, array $u): array {
+    return runAtomic($d, function (array &$d) use ($in, $u): array {
+        $qi = quotationIdxByID($d, (int)($in['id'] ?? 0));
+        if ($qi === null) {
+            throw bad('Quotation not found');
+        }
+        $q = $d['quotations'][$qi];
+        if (($q['status'] ?? '') === 'converted') {
+            throw bad('This quotation is already converted to order ' . ($q['orderNo'] ?? ''));
+        }
+        if (($q['status'] ?? '') === 'declined') {
+            throw bad('Cannot convert a declined quotation');
+        }
+        $oi = [
+            'date' => lseToday(), 'channel' => $q['channel'], 'channelRef' => $q['no'],
+            'customerId' => $q['customerId'], 'cName' => $q['cName'], 'cPhone' => $q['cPhone'],
+            'cAddress' => $q['cAddress'], 'cCity' => $q['cCity'], 'locId' => $q['locId'],
+            'lines' => $q['lines'], 'code' => $q['code'], 'manualDisc' => $q['manualDisc'],
+            'shipping' => $q['shipping'], 'payMethod' => lseFirstNonEmpty((string)($in['payMethod'] ?? ''), 'credit'),
+            'paid' => (float)($in['paid'] ?? 0), 'status' => lseFirstNonEmpty((string)($in['status'] ?? ''), 'confirmed'),
+            'dueDate' => (string)($in['dueDate'] ?? ''), 'notes' => $q['notes'],
+            'force' => true, 'issueInvoice' => !empty($in['issueInvoice']),
+        ];
+        $o = buildOrderAndCommit($d, $oi, null, $u);
+        $d['orders'][] = $o;
+        $d['quotations'][$qi]['status'] = 'converted';
+        $d['quotations'][$qi]['orderId'] = (int)$o['id'];
+        $d['quotations'][$qi]['orderNo'] = (string)$o['no'];
+        return ['id' => (int)$o['id'], 'no' => (string)$o['no'], 'invoiceNo' => (string)($o['invoiceNo'] ?? '')];
+    });
+}
+
+function handleDeleteQuotation(array &$d, array $in): void {
+    $id = (int)($in['id'] ?? 0);
+    $qi = quotationIdxByID($d, $id);
+    if ($qi === null) {
+        throw bad('Quotation not found');
+    }
+    if (($d['quotations'][$qi]['status'] ?? '') === 'converted') {
+        throw bad('Cannot delete a converted quotation');
+    }
+    removeByID($d['quotations'], $id);
 }

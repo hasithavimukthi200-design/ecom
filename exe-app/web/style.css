@@ -80,8 +80,8 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 .badge{display:inline-block;padding:1px 9px;border-radius:20px;font-size:12px;font-weight:600;background:var(--line);color:var(--muted);white-space:nowrap}
 .b-new{background:var(--info-l);color:var(--info)}.b-confirmed{background:var(--pri-l);color:var(--pri)}
 .b-packed{background:var(--warn-l);color:var(--warn)}.b-shipped{background:#efe5ff;color:#6741d9}
-.b-delivered,.b-received,.b-ok{background:var(--ok-l);color:var(--ok)}.b-cancelled,.b-returned,.b-bad{background:var(--bad-l);color:var(--bad)}
-.b-warn,.b-partial{background:var(--warn-l);color:var(--warn)}.b-ordered{background:var(--info-l);color:var(--info)}.b-draft{background:var(--line);color:var(--muted)}
+.b-delivered,.b-received,.b-accepted,.b-ok{background:var(--ok-l);color:var(--ok)}.b-cancelled,.b-returned,.b-declined,.b-bad{background:var(--bad-l);color:var(--bad)}
+.b-warn,.b-partial{background:var(--warn-l);color:var(--warn)}.b-ordered,.b-sent{background:var(--info-l);color:var(--info)}.b-converted{background:var(--pri-l);color:var(--pri)}.b-draft{background:var(--line);color:var(--muted)}
 .chips{display:flex;gap:6px;flex-wrap:wrap}
 .chip{border:1px solid var(--line);background:var(--card);border-radius:20px;padding:4px 12px;cursor:pointer;font-size:13px}
 .chip.on{background:var(--pri);border-color:var(--pri);color:#fff}

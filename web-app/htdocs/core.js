@@ -41,19 +41,20 @@ async function act(fn, okMsg) {
 }
 
 // ====== indexes ======
-let VX = {}, CX = {}, KX = {}, OX = {}, LX = {}, POX = {}, PRX = {};
+let VX = {}, CX = {}, KX = {}, OX = {}, LX = {}, POX = {}, PRX = {}, QX = {};
 function index() {
   // Go encodes empty slices as null - make them arrays
-  for (const k of ['products', 'orders', 'customers', 'suppliers', 'couriers', 'codes', 'returns', 'remits', 'ads', 'moves', 'purchaseOrders', 'purchases', 'expenses', 'users', 'locations']) S[k] = S[k] || [];
+  for (const k of ['products', 'orders', 'customers', 'suppliers', 'couriers', 'codes', 'returns', 'remits', 'ads', 'moves', 'purchaseOrders', 'purchases', 'quotations', 'expenses', 'users', 'locations']) S[k] = S[k] || [];
   S.stock = S.stock || {};
   S.products.forEach(p => { p.variants = p.variants || []; p.bundle = p.bundle || []; });
   S.orders.forEach(o => { o.lines = o.lines || []; o.payments = o.payments || []; o.history = o.history || []; });
+  S.quotations.forEach(q => { q.lines = q.lines || []; });
   S.returns.forEach(r => { r.lines = r.lines || []; });
   S.remits.forEach(r => { r.orderIds = r.orderIds || []; });
   S.purchaseOrders.forEach(po => { po.lines = po.lines || []; });
   S.purchases.forEach(r => { r.lines = r.lines || []; r.payments = r.payments || []; });
   S.settings.channels = S.settings.channels || [];
-  VX = {}; CX = {}; KX = {}; OX = {}; LX = {}; POX = {}; PRX = {};
+  VX = {}; CX = {}; KX = {}; OX = {}; LX = {}; POX = {}; PRX = {}; QX = {};
   for (const p of S.products) for (const v of p.variants) VX[v.id] = { p, v };
   for (const c of S.customers) CX[c.id] = c;
   for (const c of S.couriers) KX[c.id] = c;
@@ -61,6 +62,7 @@ function index() {
   for (const l of S.locations) LX[l.id] = l;
   for (const po of S.purchaseOrders) POX[po.id] = po;
   for (const pr of S.purchases) PRX[pr.id] = pr;
+  for (const q of S.quotations) QX[q.id] = q;
 }
 const stockAt = (v, l) => S.stock[v + ':' + l] || 0;
 const stockTotal = v => S.locations.reduce((a, l) => a + stockAt(v, l.id), 0);
@@ -83,9 +85,19 @@ function availTotal(vid) {
 const vName = vid => { const r = VX[vid]; return r ? r.p.name + (r.v.attrs ? ' - ' + r.v.attrs : '') : '(deleted item)'; };
 const chName = k => { const c = S.settings.channels.find(x => x.key === k); return c ? c.name : k; };
 const STATUSES = ['new', 'confirmed', 'packed', 'shipped', 'delivered'];
-const stLabel = s => t({ new: 'New', confirmed: 'Confirmed', packed: 'Packed', shipped: 'Shipped', delivered: 'Delivered', cancelled: 'Cancelled', returned: 'Returned', draft: 'Draft', ordered: 'Ordered', partial: 'Partial', received: 'Received' }[s] || s);
+const stLabel = s => t({ new: 'New', confirmed: 'Confirmed', packed: 'Packed', shipped: 'Shipped', delivered: 'Delivered', cancelled: 'Cancelled', returned: 'Returned', draft: 'Draft', ordered: 'Ordered', partial: 'Partial', received: 'Received', sent: 'Sent', accepted: 'Accepted', converted: 'Converted', declined: 'Declined' }[s] || s);
 const stBadge = s => `<span class="badge b-${esc(s)}">${esc(stLabel(s))}</span>`;
 const payLabel = m => t({ cash: 'Cash', card: 'Card', bank: 'Bank transfer', online: 'Online payment', cod: 'Cash on delivery (COD)', credit: 'Credit (pay later)' }[m] || m);
+const orderDueDate = o => o.dueDate || addDays(o.invoiceDate || o.date, S.settings.creditDays ?? 14);
+function overdueDays(o) {
+  if (!o || o.cancelled || o.status === 'returned') return 0;
+  if (r2(o.total - (o.returnedValue || 0) - o.paid) <= 0.005) return 0;
+  if (o.payMethod === 'cod' && !o.dueDate) return 0;
+  if (!o.dueDate && o.payMethod !== 'credit' && !o.invoiceNo) return 0;
+  const due = orderDueDate(o), td = today();
+  if (due >= td) return 0;
+  return Math.max(1, Math.round((new Date(td + 'T00:00:00') - new Date(due + 'T00:00:00')) / 86400000));
+}
 
 // ====== modal ======
 const modalStack = [];
@@ -152,6 +164,7 @@ const PAGES = {};   // name -> {title, icon, roles, render(), mount()}
 function navItems() {
   const adm = isAdmin();
   const newCount = S.orders.filter(o => o.status === 'new' && !o.cancelled).length;
+  const openQuoCount = S.quotations.filter(q => ['draft', 'sent', 'accepted'].includes(q.status)).length;
   const unpaidInvCount = S.orders.filter(o => o.invoiceNo && !o.cancelled && r2(o.total - (o.returnedValue || 0) - o.paid) > 0.005).length;
   const openPoCount = adm ? S.purchaseOrders.filter(po => ['draft', 'ordered', 'partial'].includes(po.status)).length : 0;
   const items = [
@@ -159,6 +172,7 @@ function navItems() {
     ...(adm ? [['purchasing', '📋', 'Purchasing', openPoCount]] : []),
     ['products', '📦', 'Products'],
     ['stock', '🏬', 'Stock'],
+    ['quotations', '📝', 'Quotations', openQuoCount],
     ['orders', '🧾', 'Orders', newCount],
     ['invoices', '📄', 'Invoices', unpaidInvCount],
     ['customers', '👥', 'Customers'],

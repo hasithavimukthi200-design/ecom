@@ -212,10 +212,33 @@ function grnHTML(g) {
   <table style="margin-top:44px"><tr><td style="width:45%;border-top:1px solid #333" class="c m">${t('Received by')}: ${esc(g.by || '')}</td><td></td><td style="width:45%;border-top:1px solid #333" class="c m">${t('Checked by')}</td></tr></table></div>`;
 }
 
+function quotationHTML(q) {
+  const s = S.settings, b = bizHead();
+  const rows = (q.lines || []).map((l, i) => `<tr><td>${i + 1}</td><td><b>${esc(l.name)}</b>${l.attrs ? ' - ' + esc(l.attrs) : ''}<div class="m">${esc(l.sku)}${l.warranty ? ' · ' + t('Warranty') + ': ' + l.warranty + ' ' + t('months') : ''}</div></td><td class="r">${l.qty}</td><td class="r">${money(l.price)}</td><td class="r">${l.discount ? money(l.discount) : ''}</td><td class="r">${money(lineAmt(l))}</td></tr>`).join('');
+  const disc = (q.codeDisc || 0) + (q.manualDisc || 0);
+  return `<div class="pg">
+  <table class="hd"><tr><td style="width:60%">${b.logo ? `<img src="${esc(b.logo)}" style="max-height:64px;max-width:200px;margin-bottom:6px"><br>` : ''}<div style="font-size:18px" class="b">${esc(b.name)}</div>
+    <div class="m">${esc(b.addr).replace(/\n/g, '<br>')}</div><div class="m">${esc(b.phone)} ${b.email ? '· ' + esc(b.email) : ''}</div>${b.vat ? `<div class="m">VAT No: ${esc(b.vat)}</div>` : ''}</td>
+    <td class="r"><div style="font-size:22px;letter-spacing:1px" class="b">${t('QUOTATION')}</div><div># <b>${esc(q.no)}</b></div><div>${t('Date')}: ${esc(q.date)}</div>${q.validUntil ? `<div>${t('Valid until')}: <b>${esc(q.validUntil)}</b></div>` : ''}</td></tr></table>
+  <hr>
+  <table><tr><td style="width:55%"><div class="m">${t('Prepared for')}</div><div class="b" style="font-size:14px">${esc(q.cName)}</div><div>${esc(q.cAddress || '').replace(/\n/g, '<br>')}</div><div>${esc(q.cCity || '')}</div><div>${esc(q.cPhone || '')}</div></td>
+  <td class="r"><div class="m">${t('Status')}</div><div class="b">${esc(stLabel(q.status))}</div></td></tr></table>
+  <table class="it"><thead><tr><th>#</th><th>${t('Item')}</th><th class="r">${t('Qty')}</th><th class="r">${t('Price')}</th><th class="r">${t('Discount')}</th><th class="r">${t('Amount')}</th></tr></thead><tbody>${rows}</tbody></table>
+  <table class="tot" style="width:46%;margin-left:54%"><tr><td>${t('Subtotal')}</td><td class="r">${money(q.subtotal)}</td></tr>
+    ${disc ? `<tr><td>${t('Discounts')}${q.code ? ' (' + esc(q.code) + ')' : ''}</td><td class="r">- ${money(disc)}</td></tr>` : ''}
+    ${s.vatEnabled ? `<tr><td>VAT ${s.vatRate}%${s.vatInclusive ? ' (' + t('included') + ')' : ''}</td><td class="r">${money(q.vat)}</td></tr>` : ''}
+    ${q.shipping ? `<tr><td>${t('Delivery charge')}</td><td class="r">${money(q.shipping)}</td></tr>` : ''}
+    <tr class="gt"><td>${t('TOTAL')}</td><td class="r">${money(q.total)}</td></tr></table>
+  ${q.notes ? `<p class="m">${t('Notes')}: ${esc(q.notes)}</p>` : ''}
+  <p class="c" style="margin-top:26px">${esc(s.invFooter)}</p>
+  <table style="margin-top:40px"><tr><td style="width:45%;border-top:1px solid #333" class="c m">${t('Customer acceptance')}</td><td></td><td style="width:45%;border-top:1px solid #333" class="c m">${t('Authorized signature')}</td></tr></table></div>`;
+}
+
 function printDoc(kind, o) {
   const map = {
     invoice: [`Invoice ${o.invoiceNo || o.no}`, invoiceCSS, invoiceHTML(o, false)],
     proforma: [`Proforma ${o.no}`, invoiceCSS, invoiceHTML(o, true)],
+    quotation: [`Quotation ${o.no}`, invoiceCSS, quotationHTML(o)],
     receipt: [`Receipt ${o.invoiceNo || o.no}`, receiptCSS(), receiptHTML(o)],
     slip: [`Packing ${o.no}`, slipCSS, slipHTML(o)],
     label: [`Label ${o.no}`, labelCSS(), labelHTML(o)],
@@ -263,6 +286,16 @@ function sendPaymentReminderWA(o) {
     ? `ආයුබෝවන් ${o.cName}, ඔබගේ ඉන්වොයිසිය ${inv} (${o.no}) සඳහා ගෙවීමට ඇති ශේෂය ${money(bal)} කි. කරුණාකර ගෙවීම් සිදු කරන්න. ස්තූතියි! - ${s.businessName}`
     : `Hello ${o.cName}, friendly reminder: balance due for ${inv} (${o.no}) is ${money(bal)}. Please arrange payment at your convenience. Thank you! - ${s.businessName}`;
   window.open(waLink(o.cPhone, msg), '_blank');
+}
+
+function sendQuotationWA(q) {
+  if (!q || !q.cPhone) { toast(t('This quotation has no phone number'), true); return; }
+  const s = S.settings, si = LANG === 'si';
+  const items = (q.lines || []).map(l => `• ${l.name}${l.attrs ? ' ' + l.attrs : ''} x${l.qty} = ${money(lineAmt(l))}`).join('\n');
+  const msg = si
+    ? `ආයුබෝවන් ${q.cName},\n${s.businessName} වෙතින් ඔබගේ මිල ගණන් (Quotation ${q.no}):\n${items}\nමුළු මුදල: ${money(q.total)}${q.validUntil ? `\nවලංගු දිනය: ${q.validUntil}` : ''}\nතහවුරු කිරීමට පිළිතුරු එවන්න.`
+    : `Hello ${q.cName},\nHere is your Quotation ${q.no} from ${s.businessName}:\n${items}\nTotal: ${money(q.total)}${q.validUntil ? `\nValid until: ${q.validUntil}` : ''}\nReply to confirm your order!`;
+  window.open(waLink(q.cPhone, msg), '_blank');
 }
 
 function printBarcodeStickers(p, v, qty) {

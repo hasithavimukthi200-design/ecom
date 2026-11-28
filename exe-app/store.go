@@ -38,6 +38,8 @@ type Settings struct {
 	PoPrefix       string             `json:"poPrefix"`
 	GrnPrefix      string             `json:"grnPrefix"`
 	InvPrefix      string             `json:"invPrefix"`
+	QuoPrefix      string             `json:"quoPrefix"`
+	CreditDays     int                `json:"creditDays"`
 	Channels       []Channel          `json:"channels"`
 	WaConfirm      string             `json:"waConfirm"`
 	WaPacked       string             `json:"waPacked"`
@@ -171,6 +173,7 @@ type Order struct {
 	No            string      `json:"no"`
 	InvoiceNo     string      `json:"invoiceNo"`
 	InvoiceDate   string      `json:"invoiceDate"`
+	DueDate       string      `json:"dueDate"`
 	Date          string      `json:"date"`
 	Created       string      `json:"created"`
 	Channel       string      `json:"channel"`
@@ -318,6 +321,34 @@ type Purchase struct {
 	By          string         `json:"by"`
 }
 
+type Quotation struct {
+	ID         int         `json:"id"`
+	No         string      `json:"no"`
+	Date       string      `json:"date"`
+	ValidUntil string      `json:"validUntil"`
+	Channel    string      `json:"channel"`
+	CustomerID int         `json:"customerId"`
+	CName      string      `json:"cName"`
+	CPhone     string      `json:"cPhone"`
+	CAddress   string      `json:"cAddress"`
+	CCity      string      `json:"cCity"`
+	LocID      int         `json:"locId"`
+	Lines      []OrderLine `json:"lines"`
+	Subtotal   float64     `json:"subtotal"`
+	Code       string      `json:"code"`
+	CodeDisc   float64     `json:"codeDisc"`
+	ManualDisc float64     `json:"manualDisc"`
+	Vat        float64     `json:"vat"`
+	Shipping   float64     `json:"shipping"`
+	Total      float64     `json:"total"`
+	Status     string      `json:"status"` // draft / sent / accepted / converted / declined
+	OrderID    int         `json:"orderId"`
+	OrderNo    string      `json:"orderNo"`
+	Notes      string      `json:"notes"`
+	By         string      `json:"by"`
+	Created    string      `json:"created"`
+}
+
 type Expense struct {
 	ID       int     `json:"id"`
 	Date     string  `json:"date"`
@@ -359,6 +390,7 @@ type Data struct {
 	Moves          []Move          `json:"moves"`
 	PurchaseOrders []PurchaseOrder `json:"purchaseOrders"`
 	Purchases      []Purchase      `json:"purchases"`
+	Quotations     []Quotation     `json:"quotations"`
 	Expenses       []Expense       `json:"expenses"`
 	Users          []User          `json:"users"`
 }
@@ -381,7 +413,7 @@ func defaultSettings() Settings {
 	return Settings{
 		BusinessName: "My Online Store", Currency: "Rs.", VatRate: 18, InvTitle: "INVOICE",
 		ThermalWidth: 80, LabelSize: "A6", DefaultLang: "en", WarrantyMonths: 0,
-		OrderPrefix: "ORD-", PoPrefix: "PO-", GrnPrefix: "GRN-", InvPrefix: "INV-", LoyaltyEarnPer: 0, LoyaltyValue: 1,
+		OrderPrefix: "ORD-", PoPrefix: "PO-", GrnPrefix: "GRN-", InvPrefix: "INV-", QuoPrefix: "QUO-", CreditDays: 14, LoyaltyEarnPer: 0, LoyaltyValue: 1,
 		InvFooter: "Thank you for your order!",
 		Channels: []Channel{
 			{"website", "Website", 0, 0}, {"facebook", "Facebook", 0, 0}, {"instagram", "Instagram", 0, 0},
@@ -437,6 +469,12 @@ func NewStore(dir string) (*Store, error) {
 	if s.D.Settings.InvPrefix == "" {
 		s.D.Settings.InvPrefix = "INV-"
 	}
+	if s.D.Settings.QuoPrefix == "" {
+		s.D.Settings.QuoPrefix = "QUO-"
+	}
+	if s.D.Settings.CreditDays == 0 && len(s.D.Users) == 0 {
+		s.D.Settings.CreditDays = 14
+	}
 	if s.D.Settings.WaPacked == "" {
 		s.D.Settings.WaPacked = defaultSettings().WaPacked
 	}
@@ -466,6 +504,15 @@ func (s *Store) purchaseByID(id int) *Purchase {
 	for i := range s.D.Purchases {
 		if s.D.Purchases[i].ID == id {
 			return &s.D.Purchases[i]
+		}
+	}
+	return nil
+}
+
+func (s *Store) quotationByID(id int) *Quotation {
+	for i := range s.D.Quotations {
+		if s.D.Quotations[i].ID == id {
+			return &s.D.Quotations[i]
 		}
 	}
 	return nil

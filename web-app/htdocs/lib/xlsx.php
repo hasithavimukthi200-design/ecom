@@ -175,16 +175,17 @@ function buildWorkbookBytes(array $d): string {
     foreach ($d['couriers'] ?? [] as $c) {
         $cour[(int)$c['id']] = (string)$c['name'];
     }
-    $ord = [['Order No', 'Invoice No', 'Invoice Date', 'Date', 'Channel', 'Channel ref', 'Customer', 'Phone', 'City', 'Status', 'Payment', 'Subtotal', 'Discounts', 'VAT', 'Shipping', 'Total', 'Paid', 'Balance', 'COD', 'COD status', 'Courier', 'Waybill', 'Courier fee', 'Commission']];
+    $ord = [['Order No', 'Invoice No', 'Invoice Date', 'Due Date', 'Date', 'Channel', 'Channel ref', 'Customer', 'Phone', 'City', 'Status', 'Payment', 'Subtotal', 'Discounts', 'VAT', 'Shipping', 'Total', 'Paid', 'Balance', 'COD', 'COD status', 'Courier', 'Waybill', 'Courier fee', 'Commission']];
     $lines = [['Order No', 'Date', 'SKU', 'Item', 'Variant', 'Qty', 'Price', 'Line discount', 'Unit cost', 'Warranty (months)']];
-    $inv = [['Invoice No', 'Invoice Date', 'Order No', 'Customer', 'Phone', 'Subtotal', 'Discounts', 'VAT', 'Shipping', 'Total', 'Paid', 'Balance', 'Status']];
+    $inv = [['Invoice No', 'Invoice Date', 'Due Date', 'Order No', 'Customer', 'Phone', 'Subtotal', 'Discounts', 'VAT', 'Shipping', 'Total', 'Paid', 'Balance', 'Status']];
     foreach ($d['orders'] ?? [] as $o) {
         $disc = (float)($o['codeDisc'] ?? 0) + (float)($o['manualDisc'] ?? 0) + (float)($o['pointsValue'] ?? 0);
         $bal = lseRound2((float)($o['total'] ?? 0) - (float)($o['returnedValue'] ?? 0) - (float)($o['paid'] ?? 0));
         $invNo = (string)($o['invoiceNo'] ?? '');
         $invDate = (string)($o['invoiceDate'] ?? '');
+        $dueDate = (string)($o['dueDate'] ?? '');
         $ord[] = [
-            (string)$o['no'], $invNo, $invDate, (string)$o['date'], (string)$o['channel'], (string)($o['channelRef'] ?? ''),
+            (string)$o['no'], $invNo, $invDate, $dueDate, (string)$o['date'], (string)$o['channel'], (string)($o['channelRef'] ?? ''),
             (string)$o['cName'], (string)($o['cPhone'] ?? ''), (string)($o['cCity'] ?? ''),
             (string)$o['status'], (string)$o['payMethod'], (float)($o['subtotal'] ?? 0),
             $disc, (float)($o['vat'] ?? 0), (float)($o['shipping'] ?? 0), (float)($o['total'] ?? 0),
@@ -193,7 +194,7 @@ function buildWorkbookBytes(array $d): string {
             (float)($o['courierFee'] ?? 0), (float)($o['commission'] ?? 0),
         ];
         if ($invNo !== '') {
-            $inv[] = [$invNo, $invDate, (string)$o['no'], (string)$o['cName'], (string)$o['cPhone'], (float)($o['subtotal'] ?? 0), $disc, (float)($o['vat'] ?? 0), (float)($o['shipping'] ?? 0), (float)($o['total'] ?? 0), (float)($o['paid'] ?? 0), $bal, (string)$o['status']];
+            $inv[] = [$invNo, $invDate, $dueDate, (string)$o['no'], (string)$o['cName'], (string)($o['cPhone'] ?? ''), (float)($o['subtotal'] ?? 0), $disc, (float)($o['vat'] ?? 0), (float)($o['shipping'] ?? 0), (float)($o['total'] ?? 0), (float)($o['paid'] ?? 0), $bal, (string)$o['status']];
         }
         foreach ($o['lines'] ?? [] as $l) {
             $lines[] = [
@@ -278,9 +279,15 @@ function buildWorkbookBytes(array $d): string {
         $pu[] = [(string)$p['no'], (string)$p['date'], (string)($p['poNo'] ?? ''), (string)($p['supplierInv'] ?? ''), $supN[(int)($p['supplierId'] ?? 0)] ?? '', $locName[(int)($p['locId'] ?? 0)] ?? '', $tot, $paid, lseRound2($tot - $paid), (string)($p['note'] ?? '')];
     }
 
+    $qoRows = [['Quotation No', 'Date', 'Valid Until', 'Customer', 'Phone', 'Channel', 'Status', 'Order No', 'Subtotal', 'Discounts', 'VAT', 'Shipping', 'Total', 'Notes']];
+    foreach ($d['quotations'] ?? [] as $q) {
+        $qoRows[] = [(string)$q['no'], (string)$q['date'], (string)($q['validUntil'] ?? ''), (string)$q['cName'], (string)($q['cPhone'] ?? ''), (string)$q['channel'], (string)$q['status'], (string)($q['orderNo'] ?? ''), (float)($q['subtotal'] ?? 0), (float)($q['codeDisc'] ?? 0) + (float)($q['manualDisc'] ?? 0), (float)($q['vat'] ?? 0), (float)($q['shipping'] ?? 0), (float)($q['total'] ?? 0), (string)($q['notes'] ?? '')];
+    }
+
     return buildXlsx([
         ['name' => 'Orders', 'rows' => $ord],
         ['name' => 'Invoices', 'rows' => $inv],
+        ['name' => 'Quotations', 'rows' => $qoRows],
         ['name' => 'Order Lines', 'rows' => $lines],
         ['name' => 'Products', 'rows' => $prod],
         ['name' => 'Stock', 'rows' => $stock],

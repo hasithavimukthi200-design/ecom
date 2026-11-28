@@ -196,6 +196,7 @@ func (a *App) state(u *User) map[string]any {
 		"couriers":  d.Couriers,
 		"codes":     d.Codes,
 		"returns":   d.Returns,
+		"quotations": d.Quotations,
 		"app":       map[string]any{"name": appName, "version": appVersion, "mode": "desktop", "dataDir": s.dir, "backupDir": a.cfg.BackupDir, "lan": a.cfg.LAN, "port": a.cfg.Port, "urls": lanURLs(a.cfg.Port)},
 	}
 	if admin {
@@ -518,7 +519,11 @@ func (a *App) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/customers", a.h("", true, a.saveCustomer))
 	mux.HandleFunc("POST /api/customers/delete", a.h("admin", true, a.deleteCustomer))
 
-	// orders & invoicing
+	// quotations, orders & invoicing
+	mux.HandleFunc("POST /api/quotations", a.h("", true, a.saveQuotation))
+	mux.HandleFunc("POST /api/quotations/status", a.h("", true, a.quotationStatus))
+	mux.HandleFunc("POST /api/quotations/convert", a.h("", true, a.convertQuotation))
+	mux.HandleFunc("POST /api/quotations/delete", a.h("", true, a.deleteQuotation))
 	mux.HandleFunc("POST /api/orders", a.h("", true, a.saveOrder))
 	mux.HandleFunc("POST /api/orders/status", a.h("", true, a.orderStatus))
 	mux.HandleFunc("POST /api/orders/payment", a.h("", true, a.orderPayment))

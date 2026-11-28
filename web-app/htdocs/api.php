@@ -283,6 +283,28 @@ try {
             });
             jsonOut(200, ['ok' => true]);
 
+        case 'POST /api/quotations':
+            $in = readJsonBody();
+            jsonOut(200, $withAuth('', true, fn(array &$d, int $ui) => handleSaveQuotation($d, $in, $d['users'][$ui])));
+
+        case 'POST /api/quotations/status':
+            $in = readJsonBody();
+            $withAuth('', true, function (array &$d) use ($in): void {
+                handleQuotationStatus($d, $in);
+            });
+            jsonOut(200, ['ok' => true]);
+
+        case 'POST /api/quotations/convert':
+            $in = readJsonBody();
+            jsonOut(200, $withAuth('', true, fn(array &$d, int $ui) => handleConvertQuotation($d, $in, $d['users'][$ui])));
+
+        case 'POST /api/quotations/delete':
+            $in = readJsonBody();
+            $withAuth('', true, function (array &$d) use ($in): void {
+                handleDeleteQuotation($d, $in);
+            });
+            jsonOut(200, ['ok' => true]);
+
         case 'POST /api/orders':
             $in = readJsonBody();
             jsonOut(200, $withAuth('', true, fn(array &$d, int $ui) => handleSaveOrder($d, $in, $d['users'][$ui])));

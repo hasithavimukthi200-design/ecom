@@ -32,6 +32,8 @@ PAGES.dashboard = {
     const codOut = S.orders.filter(o => o.codStatus === 'pending' && o.status === 'delivered').reduce((a, o) => a + o.codAmount, 0);
     const codTransit = S.orders.filter(o => o.codStatus === 'pending' && o.status === 'shipped').reduce((a, o) => a + o.codAmount, 0);
     const low = lowStock();
+    const overdue = S.orders.filter(o => overdueDays(o) > 0).sort((a, b) => overdueDays(b) - overdueDays(a));
+    const overdueTot = overdue.reduce((a, o) => a + orderBal(o), 0);
     const days = [];
     for (let i = 13; i >= 0; i--) {
       const d = addDays(td, -i), os = live.filter(o => o.date === d);
@@ -48,13 +50,16 @@ PAGES.dashboard = {
       if (o.status === 'shipped') return `<button class="btn sm" data-qact="delivered" data-oid="${o.id}">${t('Deliver')}</button>`;
       return '';
     };
-    return `${pageBar(`<button class="btn pri" id="d-pos">+ ${t('Quick POS / Place order')}</button><button class="btn" id="d-ord">${t('Orders')}</button><button class="btn" id="d-pack">${t('Pack & print label')} (${cnt('confirmed')})</button><button class="btn" id="d-ship">${t('Ship & tracking')} (${cnt('packed')})</button><button class="btn" id="d-inv">${t('Invoices')}</button>${adm ? `<button class="btn" id="d-po">${t('Purchasing')}</button>` : ''}`)}
+    return `${pageBar(`<button class="btn pri" id="d-pos">+ ${t('Quick POS / Place order')}</button><button class="btn" id="d-ord">${t('Orders')}</button><button class="btn" id="d-pack">${t('Pack & print label')} (${cnt('confirmed')})</button><button class="btn" id="d-ship">${t('Ship & tracking')} (${cnt('packed')})</button><button class="btn" id="d-inv">${t('Invoices')}</button><button class="btn" id="d-quo">${t('Quotations')}</button>${adm ? `<button class="btn" id="d-po">${t('Purchasing')}</button>` : ''}`)}
     <div class="grid gA">
       <div class="card kpi click" data-nav="today"><div class="l">${t("Today's orders")}</div><div class="n">${tOrders.length}</div><div class="d">${money(sales)}</div></div>
       <div class="card kpi click ${toPack ? 'warn' : ''}" data-nav="topack"><div class="l">${t('To pack / process')}</div><div class="n">${toPack}</div><div class="d">${t('new, confirmed, packed')}</div></div>
       <div class="card kpi click" data-nav="shipped"><div class="l">${t('On the way')}</div><div class="n">${transit}</div><div class="d">${t('shipped, not delivered')}</div></div>
       <div class="card kpi click ${codOut > 0 ? 'warn' : ''}" data-nav="cod"><div class="l">${t('COD to receive')}</div><div class="n">${money(codOut)}</div><div class="d">${t('in transit')}: ${money(codTransit)}</div></div>
+      <div class="card kpi click ${overdue.length ? 'bad' : 'ok'}" data-nav="overdue"><div class="l">${t('Overdue credit / invoices')}</div><div class="n">${overdue.length}</div><div class="d">${money(overdueTot)}</div></div>
       <div class="card kpi click ${low.length ? 'bad' : 'ok'}" data-nav="low"><div class="l">${t('Low stock items')}</div><div class="n">${low.length}</div><div class="d">${t('at or below reorder level')}</div></div></div>
+    ${overdue.length ? `<div class="card sp14" style="border-color:var(--bad)"><div class="flex"><h2 style="color:var(--bad)">⚠ ${t('Overdue credit / invoices')} (${overdue.length} · ${money(overdueTot)})</h2><button class="btn sm" style="margin-left:auto" data-nav="overdue">${t('View all')}</button></div>
+    <table>${overdue.slice(0, 6).map(o => `<tr class="click" data-open="${o.id}"><td><b>${esc(o.invoiceNo || o.no)}</b>${o.invoiceNo ? ` <span class="muted small">${esc(o.no)}</span>` : ''}<div class="muted small">${t('Due')}: ${esc(orderDueDate(o))} · <span class="badge b-bad">${t('OVERDUE')} (${overdueDays(o)}d)</span></div></td><td>${esc(o.cName)}<div class="muted small">${esc(o.cPhone)}</div></td><td class="num"><b>${money(orderBal(o))}</b></td><td class="num" data-stop>${o.cPhone ? `<button class="btn sm" data-drem="${o.id}">${t('Remind')}</button> ` : ''}<button class="btn sm pri" data-dpay="${o.id}">${t('Pay')}</button></td></tr>`).join('')}</table></div>` : ''}
     <div class="card sp14"><h2>${t('Order pipeline')}</h2><div class="pipe">
       <div class="pipe-s" data-stnav="new"><div class="l">1. ${t('New')}</div><div class="n">${cnt('new')}</div></div>
       <div class="pipe-s" data-stnav="confirmed"><div class="l">2. ${t('Confirmed')}</div><div class="n">${cnt('confirmed')}</div></div>
@@ -75,6 +80,7 @@ PAGES.dashboard = {
     $('#d-pack').onclick = () => goOrders({ status: 'confirmed' });
     $('#d-ship').onclick = () => goOrders({ status: 'packed' });
     $('#d-inv').onclick = () => { location.hash = '#/invoices'; };
+    $('#d-quo').onclick = () => { location.hash = '#/quotations'; };
     const dpo = $('#d-po'); if (dpo) dpo.onclick = () => { location.hash = '#/purchasing'; };
     $$('[data-stnav]', el).forEach(c => c.onclick = () => goOrders({ status: c.dataset.stnav }));
     $$('[data-nav]', el).forEach(c => c.onclick = () => {
@@ -83,11 +89,14 @@ PAGES.dashboard = {
       else if (k === 'topack') goOrders({ status: 'confirmed' });
       else if (k === 'shipped') goOrders({ status: 'shipped' });
       else if (k === 'cod') { UI.delivery = { tab: 'cod' }; location.hash = '#/delivery'; }
+      else if (k === 'overdue') { UI.invoices = Object.assign(UI.invoices || {}, { tab: 'overdue', q: '' }); location.hash = '#/invoices'; }
       else if (k === 'low') { UI.stock = Object.assign(UI.stock || {}, { tab: 'levels', low: true }); location.hash = '#/stock'; }
       else if (k === 'returns') { location.hash = '#/returns'; }
     });
     $$('tr[data-open]', el).forEach(r => r.onclick = e => { if (e.target.closest('[data-stop]')) return; openOrder(+r.dataset.open); });
     $$('[data-qact]', el).forEach(b => b.onclick = () => runOrderQuickAction(+b.dataset.oid, b.dataset.qact));
+    $$('[data-drem]', el).forEach(b => b.onclick = () => sendPaymentReminderWA(OX[b.dataset.drem]));
+    $$('[data-dpay]', el).forEach(b => b.onclick = () => paymentDlg(OX[b.dataset.dpay], () => reload()));
   }
 };
 
@@ -350,8 +359,8 @@ function orderForm(editId) {
       <div class="row"><div id="ptsbox">${fld('Loyalty points to use', `<input name="points" type="number" min="0" step="1" value="${st.points || ''}">`)}</div>${fld('Delivery charge (customer pays)', `<input name="shipping" type="number" min="0" step="0.01" value="${st.shipping || ''}">`)}</div></div>
     <div class="card sp14" style="box-shadow:none">
       ${ex ? '' : `<div class="row">${fld('Payment method', `<select name="payMethod">${['cash', 'card', 'bank', 'online', 'cod', 'credit'].map(m => `<option value="${m}">${esc(payLabel(m))}</option>`).join('')}</select>`)}${fld('Paid now', `<input name="paid" type="number" min="0" step="0.01">`)}</div>
-      <div class="row">${fld('Order status', `<select name="status">${STATUSES.map(s => `<option value="${s}">${esc(stLabel(s))}</option>`).join('')}</select>`)}</div>`}
-      ${ex ? `<div class="row">${fld('Payment method', `<select name="payMethod">${['cash', 'card', 'bank', 'online', 'cod', 'credit'].map(m => `<option value="${m}" ${ex.payMethod === m ? 'selected' : ''}>${esc(payLabel(m))}</option>`).join('')}</select>`)}</div>` : ''}
+      <div class="row">${fld('Order status', `<select name="status">${STATUSES.map(s => `<option value="${s}">${esc(stLabel(s))}</option>`).join('')}</select>`)}${fld('Payment due date', `<input name="dueDate" type="date" value="">`)}</div>`}
+      ${ex ? `<div class="row">${fld('Payment method', `<select name="payMethod">${['cash', 'card', 'bank', 'online', 'cod', 'credit'].map(m => `<option value="${m}" ${ex.payMethod === m ? 'selected' : ''}>${esc(payLabel(m))}</option>`).join('')}</select>`)}${fld('Payment due date', `<input name="dueDate" type="date" value="${esc(ex.dueDate || '')}">`)}</div>` : ''}
       <div class="row">${fld('Courier / rider (optional)', `<select name="courierId"><option value="">-</option>${S.couriers.filter(c => c.active || (ex && ex.courierId === c.id)).map(c => `<option value="${c.id}" ${ex && ex.courierId === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>`)}${fld('Waybill / tracking no.', `<input name="waybill" value="${esc(ex ? ex.waybill : '')}">`)}</div>
       ${fld('Notes', `<textarea name="notes" rows="2">${esc(ex ? ex.notes : '')}</textarea>`)}</div>
   </div></div><div class="err-t" id="oerr"></div>`;
@@ -383,7 +392,10 @@ function orderForm(editId) {
     if (parsed.address) { F('cAddress').value = parsed.address; hits.push('Address'); }
     if (parsed.city) { F('cCity').value = parsed.city; hits.push('City'); }
     if (parsed.channel && S.settings.channels.some(c => c.key === parsed.channel)) { F('channel').value = parsed.channel; }
-    if (parsed.payMethod && !ex) { F('payMethod').value = parsed.payMethod; st.autoPaid = true; }
+    if (parsed.payMethod && !ex) {
+      F('payMethod').value = parsed.payMethod; st.autoPaid = true;
+      if (parsed.payMethod === 'credit' && !F('dueDate').value) F('dueDate').value = addDays(F('date').value || today(), S.settings.creditDays ?? 14);
+    }
     if (parsed.items.length) {
       for (const it of parsed.items) {
         const ex1 = st.lines.find(l => l.variantId === it.v.id);
@@ -501,8 +513,14 @@ function orderForm(editId) {
   ['code', 'manualDisc', 'points', 'shipping'].forEach(n => F(n).oninput = draw);
   F('locId').onchange = () => { drawPOS(); draw(); };
   if (!ex) {
+    let autoDue = true;
+    F('dueDate').oninput = () => { autoDue = false; };
     F('paid').oninput = () => { st.autoPaid = false; };
-    F('payMethod').onchange = () => { st.autoPaid = true; draw(); };
+    F('payMethod').onchange = () => {
+      st.autoPaid = true;
+      if (autoDue) F('dueDate').value = F('payMethod').value === 'credit' ? addDays(F('date').value || today(), S.settings.creditDays ?? 14) : '';
+      draw();
+    };
     F('channel').onchange = () => { if (F('channel').value === 'shop') { F('status').value = 'delivered'; } };
     if (S.settings.channels.length && F('channel').value === 'shop') F('status').value = 'delivered';
   }
@@ -512,7 +530,7 @@ function orderForm(editId) {
   async function save(printKind, force) {
     const v = fv(m.el); readHeader();
     const body = {
-      id: ex ? ex.id : 0, date: v.date, channel: v.channel, channelRef: v.channelRef, customerId: st.customerId, cName: v.cName, cPhone: v.cPhone, cAddress: v.cAddress, cCity: v.cCity,
+      id: ex ? ex.id : 0, date: v.date, dueDate: v.dueDate, channel: v.channel, channelRef: v.channelRef, customerId: st.customerId, cName: v.cName, cPhone: v.cPhone, cAddress: v.cAddress, cCity: v.cCity,
       locId: +v.locId, lines: st.lines.map(l => ({ variantId: l.variantId, qty: l.qty, price: l.price, discount: l.discount, warranty: l.warranty })), code: st.code, manualDisc: st.manualDisc, pointsUsed: st.points, shipping: st.shipping,
       payMethod: v.payMethod, paid: ex ? 0 : num(v.paid), status: ex ? '' : v.status, courierId: +v.courierId || 0, waybill: v.waybill, courierFee: 0, notes: v.notes, force: !!force, issueInvoice: printKind === 'invoice'
     };
@@ -560,7 +578,7 @@ function openOrder(id) {
       <div class="t"><span>${t('TOTAL')}</span><span>${money(o.total)}</span></div>
       ${o.returnedValue ? `<span>${t('Returned goods value')}</span><span class="right">- ${money(o.returnedValue)}</span>` : ''}
       <span>${t('Paid')} (${esc(payLabel(o.payMethod))})</span><span class="right">${money(o.paid)}</span>
-      ${bal > 0.005 && !o.cancelled ? `<span><b>${t('Balance due')}</b></span><span class="right"><b>${money(bal)}</b></span>` : ''}
+      ${bal > 0.005 && !o.cancelled ? `<span><b>${t('Balance due')}</b>${o.dueDate || o.payMethod === 'credit' ? ` <span class="muted small">(${t('Due')}: ${esc(orderDueDate(o))})</span>` : ''}</span><span class="right"><b>${money(bal)}</b>${overdueDays(o) > 0 ? ` <span class="badge b-bad">${t('OVERDUE')} (${overdueDays(o)}d)</span>` : ''}</span>` : ''}
       ${adm && !o.cancelled ? `<span class="muted small">${t('Cost of goods')} / ${t('Commission')}</span><span class="right muted small">${money(o.lines.reduce((a, l) => a + l.qty * l.cost, 0))} / ${money(o.commission)}</span>` : ''}</div>
       ${o.codStatus === 'pending' ? `<div class="hint sp8">COD: ${money(o.codAmount)} ${t('to collect')}${o.status === 'delivered' ? ' - ' + t('waiting for settlement from courier') : ''}</div>` : o.codStatus === 'remitted' ? `<div class="hint sp8">COD ${t('settled')}</div>` : ''}</div>
   </div>

@@ -1,0 +1,14 @@
+Options -Indexes
+RewriteEngine On
+
+# Block direct access to config, schema, internal PHP libraries, and data folder
+RewriteRule ^lib(/|$) - [F,L]
+RewriteRule ^data(/|$) - [F,L]
+<FilesMatch "^(config\.php|schema\.sql)$">
+  Require all denied
+</FilesMatch>
+
+# Route /api/* and /healthz to api.php
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule ^(api(/.*)?|healthz)$ api.php [QSA,L]

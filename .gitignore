@@ -1,0 +1,19 @@
+# Compiled Windows binaries & temporary files
+*.exe
+*.exe~
+*.tmp
+*.bak
+*.log
+*.xlsx
+
+# Runtime web-app data & sessions (keep .htaccess and index.html)
+web-app/htdocs/data/*
+!web-app/htdocs/data/.htaccess
+!web-app/htdocs/data/index.html
+!web-app/htdocs/data/.gitkeep
+
+# OS / IDE files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

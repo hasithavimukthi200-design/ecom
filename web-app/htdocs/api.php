@@ -155,8 +155,8 @@ try {
         jsonOut(401, ['error' => 'Please sign in']);
     }
 
-    $withAuth = function (string $role, bool $mutate, callable $fn) use ($storage, $uid) {
-        return $storage->runLocked($mutate, function (array &$d) use ($role, $uid, $fn) {
+    $withAuth = function (string $rolePerm, bool $mutate, callable $fn) use ($storage, $uid, $path) {
+        return $storage->runLocked($mutate, function (array &$d) use ($rolePerm, $mutate, $uid, $fn, $path) {
             $userIdx = null;
             foreach ($d['users'] as $i => $x) {
                 if ((int)$x['id'] === $uid) {
@@ -167,10 +167,26 @@ try {
             if ($userIdx === null || empty($d['users'][$userIdx]['active'])) {
                 throw bad('Please sign in', 401);
             }
-            if ($role === 'admin' && ($d['users'][$userIdx]['role'] ?? '') !== 'admin') {
-                throw bad('Only the Owner/Admin can do this', 403);
+            $user = $d['users'][$userIdx];
+            if (!lseCanDo((string)($user['role'] ?? ''), $rolePerm)) {
+                throw bad('You do not have permission to do this', 403);
             }
-            return $fn($d, $userIdx);
+            $res = $fn($d, $userIdx);
+            if ($mutate) {
+                if (!isset($d['audit']) || !is_array($d['audit'])) {
+                    $d['audit'] = [];
+                }
+                $act = ltrim(preg_replace('#^/api/#', '', $path), '/');
+                $d['audit'][] = [
+                    'at' => lseNowStr(),
+                    'user' => (string)($user['name'] ?? $user['login'] ?? 'user'),
+                    'action' => $act,
+                ];
+                if (count($d['audit']) > 4000) {
+                    $d['audit'] = array_slice($d['audit'], -3000);
+                }
+            }
+            return $res;
         });
     };
 
@@ -209,69 +225,50 @@ try {
             });
             jsonOut(200, ['ok' => true]);
 
+        // Products & Stock
         case 'POST /api/products':
             $in = readJsonBody();
-            jsonOut(200, $withAuth('admin', true, fn(array &$d) => handleSaveProduct($d, $in)));
+            jsonOut(200, $withAuth('stock', true, fn(array &$d) => handleSaveProduct($d, $in)));
 
         case 'POST /api/products/delete':
             $in = readJsonBody();
-            jsonOut(200, $withAuth('admin', true, fn(array &$d) => handleDeleteProduct($d, $in)));
-
-        case 'POST /api/po':
-            $in = readJsonBody();
-            jsonOut(200, $withAuth('admin', true, fn(array &$d, int $ui) => handleSavePO($d, $in, $d['users'][$ui])));
-
-        case 'POST /api/po/status':
-            $in = readJsonBody();
-            $withAuth('admin', true, function (array &$d) use ($in): void {
-                handlePOStatus($d, $in);
-            });
-            jsonOut(200, ['ok' => true]);
-
-        case 'POST /api/po/delete':
-            $in = readJsonBody();
-            $withAuth('admin', true, function (array &$d) use ($in): void {
-                handleDeletePO($d, $in);
-            });
-            jsonOut(200, ['ok' => true]);
+            jsonOut(200, $withAuth('stock', true, fn(array &$d) => handleDeleteProduct($d, $in)));
 
         case 'POST /api/stock/in':
             $in = readJsonBody();
-            jsonOut(200, $withAuth('admin', true, fn(array &$d, int $ui) => handleStockIn($d, $in, $d['users'][$ui])));
+            jsonOut(200, $withAuth('buy', true, fn(array &$d, int $ui) => handleStockIn($d, $in, $d['users'][$ui])));
 
-        case 'POST /api/purchases/payment':
+        case 'POST /api/grn/void':
             $in = readJsonBody();
-            $withAuth('admin', true, function (array &$d, int $ui) use ($in): void {
-                handlePurchasePayment($d, $in, $d['users'][$ui]);
-            });
-            jsonOut(200, ['ok' => true]);
+            jsonOut(200, $withAuth('buy', true, fn(array &$d, int $ui) => handleVoidGRN($d, $in, $d['users'][$ui])));
 
         case 'POST /api/stock/adjust':
             $in = readJsonBody();
-            $withAuth('admin', true, function (array &$d, int $ui) use ($in): void {
+            $withAuth('stock', true, function (array &$d, int $ui) use ($in): void {
                 handleStockAdjust($d, $in, $d['users'][$ui]);
             });
             jsonOut(200, ['ok' => true]);
 
         case 'POST /api/stock/transfer':
             $in = readJsonBody();
-            $withAuth('admin', true, function (array &$d, int $ui) use ($in): void {
+            $withAuth('stock', true, function (array &$d, int $ui) use ($in): void {
                 handleStockTransfer($d, $in, $d['users'][$ui]);
             });
             jsonOut(200, ['ok' => true]);
 
         case 'POST /api/locations':
             $in = readJsonBody();
-            $withAuth('admin', true, function (array &$d) use ($in): void {
+            $withAuth('stock', true, function (array &$d) use ($in): void {
                 handleSaveLocation($d, $in);
             });
             jsonOut(200, ['ok' => true]);
 
         case 'POST /api/suppliers':
             $in = readJsonBody();
-            $res = $withAuth('admin', true, fn(array &$d) => handleSaveSupplier($d, $in));
+            $res = $withAuth('buy', true, fn(array &$d) => handleSaveSupplier($d, $in));
             jsonOut(200, $res ?? ['ok' => true]);
 
+        // Customers
         case 'POST /api/customers':
             $in = readJsonBody();
             jsonOut(200, $withAuth('', true, fn(array &$d, int $ui) => handleSaveCustomer($d, $in, $d['users'][$ui])));
@@ -283,28 +280,7 @@ try {
             });
             jsonOut(200, ['ok' => true]);
 
-        case 'POST /api/quotations':
-            $in = readJsonBody();
-            jsonOut(200, $withAuth('', true, fn(array &$d, int $ui) => handleSaveQuotation($d, $in, $d['users'][$ui])));
-
-        case 'POST /api/quotations/status':
-            $in = readJsonBody();
-            $withAuth('', true, function (array &$d) use ($in): void {
-                handleQuotationStatus($d, $in);
-            });
-            jsonOut(200, ['ok' => true]);
-
-        case 'POST /api/quotations/convert':
-            $in = readJsonBody();
-            jsonOut(200, $withAuth('', true, fn(array &$d, int $ui) => handleConvertQuotation($d, $in, $d['users'][$ui])));
-
-        case 'POST /api/quotations/delete':
-            $in = readJsonBody();
-            $withAuth('', true, function (array &$d) use ($in): void {
-                handleDeleteQuotation($d, $in);
-            });
-            jsonOut(200, ['ok' => true]);
-
+        // Orders
         case 'POST /api/orders':
             $in = readJsonBody();
             jsonOut(200, $withAuth('', true, fn(array &$d, int $ui) => handleSaveOrder($d, $in, $d['users'][$ui])));
@@ -322,10 +298,6 @@ try {
                 handleOrderPayment($d, $in, $d['users'][$ui]);
             });
             jsonOut(200, ['ok' => true]);
-
-        case 'POST /api/orders/invoice':
-            $in = readJsonBody();
-            jsonOut(200, $withAuth('', true, fn(array &$d, int $ui) => handleIssueInvoice($d, $in, $d['users'][$ui])));
 
         case 'POST /api/orders/delete':
             $in = readJsonBody();
@@ -345,67 +317,115 @@ try {
             });
             jsonOut(200, ['ok' => true]);
 
+        // Purchasing & Accounts
+        case 'POST /api/po':
+            $in = readJsonBody();
+            jsonOut(200, $withAuth('buy', true, fn(array &$d, int $ui) => handleSavePO($d, $in, $d['users'][$ui])));
+
+        case 'POST /api/po/status':
+            $in = readJsonBody();
+            $withAuth('buy', true, function (array &$d) use ($in): void {
+                handlePOStatus($d, $in);
+            });
+            jsonOut(200, ['ok' => true]);
+
+        case 'POST /api/po/delete':
+            $in = readJsonBody();
+            $withAuth('buy', true, function (array &$d) use ($in): void {
+                handleDeletePO($d, $in);
+            });
+            jsonOut(200, ['ok' => true]);
+
+        case 'POST /api/preturns':
+            $in = readJsonBody();
+            jsonOut(200, $withAuth('buy', true, fn(array &$d, int $ui) => handleSavePurchaseReturn($d, $in, $d['users'][$ui])));
+
+        case 'POST /api/suppay':
+            $in = readJsonBody();
+            jsonOut(200, $withAuth('money', true, fn(array &$d, int $ui) => handleSaveSupplierPayment($d, $in, $d['users'][$ui])));
+
+        case 'POST /api/suppay/delete':
+            $in = readJsonBody();
+            jsonOut(200, $withAuth('money', true, fn(array &$d) => handleDeleteSupplierPayment($d, $in)));
+
+        case 'POST /api/expenses':
+            $in = readJsonBody();
+            jsonOut(200, $withAuth('money', true, fn(array &$d, int $ui) => handleSaveExpense($d, $in, $d['users'][$ui])));
+
+        case 'POST /api/expenses/delete':
+            $in = readJsonBody();
+            $withAuth('money', true, function (array &$d) use ($in): void {
+                removeByID($d['expenses'], (int)($in['id'] ?? 0));
+            });
+            jsonOut(200, ['ok' => true]);
+
+        // Stock Takes
+        case 'POST /api/takes':
+            $in = readJsonBody();
+            jsonOut(200, $withAuth('stock', true, fn(array &$d, int $ui) => handleNewTake($d, $in, $d['users'][$ui])));
+
+        case 'POST /api/takes/save':
+            $in = readJsonBody();
+            jsonOut(200, $withAuth('stock', true, fn(array &$d) => handleSaveTake($d, $in)));
+
+        case 'POST /api/takes/post':
+            $in = readJsonBody();
+            jsonOut(200, $withAuth('stock', true, fn(array &$d, int $ui) => handlePostTake($d, $in, $d['users'][$ui])));
+
+        case 'POST /api/takes/delete':
+            $in = readJsonBody();
+            jsonOut(200, $withAuth('stock', true, fn(array &$d) => handleDeleteTake($d, $in)));
+
+        // Couriers & COD
         case 'POST /api/couriers':
             $in = readJsonBody();
-            $res = $withAuth('admin', true, fn(array &$d) => handleSaveCourier($d, $in));
+            $res = $withAuth('stock', true, fn(array &$d) => handleSaveCourier($d, $in));
             jsonOut(200, $res ?? ['ok' => true]);
 
         case 'POST /api/remit':
             $in = readJsonBody();
-            $withAuth('admin', true, function (array &$d, int $ui) use ($in): void {
+            $withAuth('money', true, function (array &$d, int $ui) use ($in): void {
                 handleSaveRemit($d, $in, $d['users'][$ui]);
             });
             jsonOut(200, ['ok' => true]);
 
         case 'POST /api/remit/delete':
             $in = readJsonBody();
-            $withAuth('admin', true, function (array &$d) use ($in): void {
+            $withAuth('money', true, function (array &$d) use ($in): void {
                 handleDeleteRemit($d, $in);
             });
             jsonOut(200, ['ok' => true]);
 
+        // Marketing & Codes
         case 'POST /api/ads':
             $in = readJsonBody();
-            $withAuth('admin', true, function (array &$d) use ($in): void {
+            $withAuth('money', true, function (array &$d) use ($in): void {
                 handleSaveAd($d, $in);
             });
             jsonOut(200, ['ok' => true]);
 
         case 'POST /api/ads/delete':
             $in = readJsonBody();
-            $withAuth('admin', true, function (array &$d) use ($in): void {
+            $withAuth('money', true, function (array &$d) use ($in): void {
                 removeByID($d['ads'], (int)($in['id'] ?? 0));
             });
             jsonOut(200, ['ok' => true]);
 
         case 'POST /api/codes':
             $in = readJsonBody();
-            $withAuth('admin', true, function (array &$d) use ($in): void {
+            $withAuth('money', true, function (array &$d) use ($in): void {
                 handleSaveCode($d, $in);
             });
             jsonOut(200, ['ok' => true]);
 
         case 'POST /api/codes/delete':
             $in = readJsonBody();
-            $withAuth('admin', true, function (array &$d) use ($in): void {
+            $withAuth('money', true, function (array &$d) use ($in): void {
                 removeByID($d['codes'], (int)($in['id'] ?? 0));
             });
             jsonOut(200, ['ok' => true]);
 
-        case 'POST /api/expenses':
-            $in = readJsonBody();
-            $withAuth('admin', true, function (array &$d, int $ui) use ($in): void {
-                handleSaveExpense($d, $in, $d['users'][$ui]);
-            });
-            jsonOut(200, ['ok' => true]);
-
-        case 'POST /api/expenses/delete':
-            $in = readJsonBody();
-            $withAuth('admin', true, function (array &$d) use ($in): void {
-                removeByID($d['expenses'], (int)($in['id'] ?? 0));
-            });
-            jsonOut(200, ['ok' => true]);
-
+        // Settings & Backups
         case 'POST /api/settings':
             $in = readJsonBody();
             $withAuth('admin', true, function (array &$d) use ($in): void {
@@ -446,7 +466,7 @@ try {
             jsonOut(200, ['ok' => true]);
 
         case 'GET /api/export.xlsx':
-            $bytes = $withAuth('admin', false, fn(array $d) => buildWorkbookBytes($d));
+            $bytes = $withAuth('money', false, fn(array $d) => buildWorkbookBytes($d));
             header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
             header('Content-Disposition: attachment; filename="LumiereSoftEcom-' . lseToday() . '.xlsx"');
             header('Content-Length: ' . strlen($bytes));

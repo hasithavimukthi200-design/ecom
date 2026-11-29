@@ -6,9 +6,7 @@ import (
 	"math"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -246,279 +244,6 @@ func (a *App) deleteProduct(w http.ResponseWriter, r *http.Request, u *User) (an
 	return map[string]any{"deleted": true}, nil
 }
 
-func (a *App) savePO(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
-	s := a.st
-	var in PurchaseOrder
-	if err := dec(r, &in); err != nil {
-		return nil, err
-	}
-	if len(in.Lines) == 0 {
-		return nil, bad("Add at least one item to the purchase order")
-	}
-	if s.locByID(in.LocID) == nil {
-		return nil, bad("Choose a destination warehouse / location")
-	}
-	if in.Discount < 0 || in.Shipping < 0 {
-		return nil, bad("Discount and shipping cannot be negative")
-	}
-	var old *PurchaseOrder
-	if in.ID != 0 {
-		old = s.poByID(in.ID)
-		if old == nil {
-			return nil, bad("Purchase order not found")
-		}
-		if old.Status == "partial" || old.Status == "received" || old.Status == "cancelled" {
-			return nil, bad("Cannot edit a purchase order that is already %s", old.Status)
-		}
-	}
-	sub := 0.0
-	var lines []POLine
-	for _, l := range in.Lines {
-		ref, ok := s.vidx[l.VariantID]
-		if !ok || !s.tracked(ref.P) {
-			return nil, bad("Purchase orders only support physical stock items")
-		}
-		if l.Qty <= 0 || l.Cost < 0 {
-			return nil, bad("Quantity must be 1 or more; cost cannot be negative")
-		}
-		lines = append(lines, POLine{
-			VariantID: l.VariantID,
-			Name:      ref.P.Name,
-			SKU:       ref.V.SKU,
-			Attrs:     ref.V.Attrs,
-			Qty:       l.Qty,
-			Cost:      l.Cost,
-		})
-		sub += float64(l.Qty) * l.Cost
-	}
-	sub = round2(sub)
-	tot := round2(sub - in.Discount + in.Shipping)
-	if tot < 0 {
-		return nil, bad("Discount cannot be more than the subtotal")
-	}
-	st := in.Status
-	if st != "ordered" {
-		st = "draft"
-	}
-	if old != nil {
-		in.ID = old.ID
-		in.No = old.No
-		in.Created = old.Created
-		in.By = old.By
-	} else {
-		in.ID = s.nextID("po")
-		in.No = s.number("po_no", firstNonEmpty(s.D.Settings.PoPrefix, "PO-"))
-		in.Created = nowStr()
-		in.By = u.Name
-	}
-	in.Date = firstNonEmpty(in.Date, today())
-	in.Lines = lines
-	in.Subtotal = sub
-	in.Total = tot
-	in.Status = st
-	upsertByID(&s.D.PurchaseOrders, in.ID, func(x *PurchaseOrder) int { return x.ID }, in)
-	return map[string]any{"id": in.ID, "no": in.No}, nil
-}
-
-func (a *App) poStatus(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
-	s := a.st
-	var in struct {
-		ID     int
-		Status string
-	}
-	if err := dec(r, &in); err != nil {
-		return nil, err
-	}
-	po := s.poByID(in.ID)
-	if po == nil {
-		return nil, bad("Purchase order not found")
-	}
-	switch in.Status {
-	case "ordered":
-		if po.Status != "draft" {
-			return nil, bad("Only a draft PO can be marked as ordered")
-		}
-		po.Status = "ordered"
-	case "cancelled":
-		if po.Status == "partial" || po.Status == "received" {
-			return nil, bad("Goods have already been received against this PO")
-		}
-		po.Status = "cancelled"
-	default:
-		return nil, bad("Invalid PO status")
-	}
-	return nil, nil
-}
-
-func (a *App) deletePO(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
-	s := a.st
-	var in struct{ ID int }
-	if err := dec(r, &in); err != nil {
-		return nil, err
-	}
-	po := s.poByID(in.ID)
-	if po == nil {
-		return nil, bad("Purchase order not found")
-	}
-	if po.Status == "partial" || po.Status == "received" {
-		return nil, bad("Cannot delete a PO that has received goods")
-	}
-	for _, p := range s.D.Purchases {
-		if p.PoID == po.ID {
-			return nil, bad("Cannot delete a PO linked to a GRN")
-		}
-	}
-	removeByID(&s.D.PurchaseOrders, in.ID, func(x *PurchaseOrder) int { return x.ID })
-	return nil, nil
-}
-
-func (a *App) stockIn(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
-	s := a.st
-	var in struct {
-		Purchase
-		PayMethod string `json:"payMethod"`
-	}
-	if err := dec(r, &in); err != nil {
-		return nil, err
-	}
-	if len(in.Lines) == 0 {
-		return nil, bad("Add at least one item")
-	}
-	if s.locByID(in.LocID) == nil {
-		return nil, bad("Choose a location")
-	}
-	var po *PurchaseOrder
-	if in.PoID != 0 {
-		po = s.poByID(in.PoID)
-		if po == nil {
-			return nil, bad("Purchase order not found")
-		}
-		if po.Status == "received" || po.Status == "cancelled" {
-			return nil, bad("This purchase order is already %s", po.Status)
-		}
-		in.PoNo = po.No
-		if in.SupplierID == 0 {
-			in.SupplierID = po.SupplierID
-		}
-	}
-	for _, l := range in.Lines {
-		ref, ok := s.vidx[l.VariantID]
-		if !ok || !s.tracked(ref.P) {
-			return nil, bad("Only normal physical items can be received into stock")
-		}
-		if l.Qty <= 0 || l.Cost < 0 || l.Price < 0 {
-			return nil, bad("Quantity must be 1 or more; cost cannot be negative")
-		}
-	}
-	if po != nil {
-		rem := map[int]int{}
-		for _, pl := range po.Lines {
-			rem[pl.VariantID] += pl.Qty - pl.ReceivedQty
-		}
-		for _, l := range in.Lines {
-			if l.Qty > rem[l.VariantID] {
-				ref := s.vidx[l.VariantID]
-				return nil, bad("Received qty exceeds PO remaining qty for %s %s (remaining %d)", ref.P.Name, ref.V.Attrs, rem[l.VariantID])
-			}
-			rem[l.VariantID] -= l.Qty
-		}
-	}
-	in.ID = s.nextID("purchase")
-	in.No = s.number("grn", firstNonEmpty(s.D.Settings.GrnPrefix, "GRN-"))
-	if in.Date == "" {
-		in.Date = today()
-	}
-	in.By = u.Name
-	in.Total = 0
-	for _, l := range in.Lines {
-		ref := s.vidx[l.VariantID]
-		tot := s.stockTotal(l.VariantID)
-		if tot > 0 {
-			ref.V.Cost = round2((float64(tot)*ref.V.Cost + float64(l.Qty)*l.Cost) / float64(tot+l.Qty))
-		} else {
-			ref.V.Cost = l.Cost
-		}
-		if l.Price > 0 {
-			ref.V.Price = l.Price
-		}
-		s.addStock(l.VariantID, in.LocID, l.Qty, "in", in.No, firstNonEmpty(in.SupplierInv, in.Note), l.Cost, u.Name)
-		in.Total += float64(l.Qty) * l.Cost
-	}
-	in.Total = round2(in.Total)
-	if in.Paid < 0 {
-		in.Paid = 0
-	}
-	if in.Paid > in.Total {
-		in.Paid = in.Total
-	}
-	if in.Paid > 0 {
-		in.Payments = []Payment{{Date: in.Date, Amount: in.Paid, Method: validMethod(in.PayMethod), Note: "At GRN", By: u.Name}}
-	} else {
-		in.Payments = nil
-	}
-	if po != nil {
-		for _, l := range in.Lines {
-			left := l.Qty
-			for i := range po.Lines {
-				if po.Lines[i].VariantID == l.VariantID && left > 0 {
-					cap := po.Lines[i].Qty - po.Lines[i].ReceivedQty
-					add := min(cap, left)
-					po.Lines[i].ReceivedQty += add
-					left -= add
-				}
-			}
-		}
-		allDone := true
-		for _, pl := range po.Lines {
-			if pl.ReceivedQty < pl.Qty {
-				allDone = false
-				break
-			}
-		}
-		if allDone {
-			po.Status = "received"
-		} else {
-			po.Status = "partial"
-		}
-	}
-	s.D.Purchases = append(s.D.Purchases, in.Purchase)
-	return map[string]any{"id": in.ID, "no": in.No}, nil
-}
-
-func (a *App) purchasePayment(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
-	s := a.st
-	var in struct {
-		ID     int
-		Amount float64
-		Method string
-		Date   string
-		Note   string
-	}
-	if err := dec(r, &in); err != nil {
-		return nil, err
-	}
-	grn := s.purchaseByID(in.ID)
-	if grn == nil {
-		return nil, bad("GRN not found")
-	}
-	if in.Amount <= 0 {
-		return nil, bad("Enter an amount")
-	}
-	bal := round2(grn.Total - grn.Paid)
-	if in.Amount > bal+0.005 {
-		return nil, bad("Amount exceeds balance due (%.2f)", math.Max(bal, 0))
-	}
-	grn.Payments = append(grn.Payments, Payment{
-		Date:   firstNonEmpty(in.Date, today()),
-		Amount: in.Amount,
-		Method: validMethod(in.Method),
-		Note:   in.Note,
-		By:     u.Name,
-	})
-	grn.Paid = round2(grn.Paid + in.Amount)
-	return nil, nil
-}
-
 func (a *App) stockAdjust(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
 	s := a.st
 	var in struct {
@@ -633,30 +358,6 @@ func (a *App) saveLocation(w http.ResponseWriter, r *http.Request, u *User) (any
 	return nil, nil
 }
 
-func (a *App) saveSupplier(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
-	s := a.st
-	var in struct {
-		Supplier
-		Delete bool
-	}
-	if err := dec(r, &in); err != nil {
-		return nil, err
-	}
-	if in.Delete {
-		removeByID(&s.D.Suppliers, in.ID, func(x *Supplier) int { return x.ID })
-		return nil, nil
-	}
-	in.Name = strings.TrimSpace(in.Name)
-	if in.Name == "" {
-		return nil, bad("Supplier name is required")
-	}
-	if in.ID == 0 {
-		in.ID = s.nextID("supplier")
-	}
-	upsertByID(&s.D.Suppliers, in.ID, func(x *Supplier) int { return x.ID }, in.Supplier)
-	return map[string]int{"id": in.ID}, nil
-}
-
 // ---------- customers ----------
 
 func (a *App) saveCustomer(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
@@ -732,10 +433,8 @@ type OrderIn struct {
 	CourierID  int         `json:"courierId"`
 	Waybill    string      `json:"waybill"`
 	CourierFee float64     `json:"courierFee"`
-	Notes        string      `json:"notes"`
-	DueDate      string      `json:"dueDate"`
-	Force        bool        `json:"force"`
-	IssueInvoice bool        `json:"issueInvoice"`
+	Notes      string      `json:"notes"`
+	Force      bool        `json:"force"`
 }
 
 func (s *Store) channelKnown(k string) bool {
@@ -928,17 +627,6 @@ func (a *App) buildOrder(in *OrderIn, old *Order, u *User) (*Order, func(), erro
 	if o.CodStatus == "remitted" && old != nil && math.Abs(o.Total-old.Total) > 0.005 {
 		return nil, nil, bad("COD for this order is already remitted - the total cannot change")
 	}
-	if o.InvoiceNo == "" && (in.IssueInvoice || o.Status == "delivered") {
-		o.InvoiceNo = s.number("inv", firstNonEmpty(s.D.Settings.InvPrefix, "INV-"))
-		o.InvoiceDate = o.Date
-	}
-	if strings.TrimSpace(in.DueDate) != "" {
-		o.DueDate = strings.TrimSpace(in.DueDate)
-	} else if o.DueDate == "" && o.PayMethod == "credit" && s.D.Settings.CreditDays > 0 {
-		if dt, err := time.Parse("2006-01-02", o.Date); err == nil {
-			o.DueDate = dt.AddDate(0, 0, s.D.Settings.CreditDays).Format("2006-01-02")
-		}
-	}
 	s.refreshCod(o)
 	commit := func() {
 		// customer record
@@ -1126,10 +814,6 @@ func (a *App) orderStatus(w http.ResponseWriter, r *http.Request, u *User) (any,
 		}
 		note := firstNonEmpty(in.Reason, in.Note)
 		o.History = append(o.History, History{At: nowStr(), Status: o.Status, Note: note, By: u.Name})
-		if o.Status == "delivered" && o.InvoiceNo == "" && !o.Cancelled {
-			o.InvoiceNo = s.number("inv", firstNonEmpty(s.D.Settings.InvPrefix, "INV-"))
-			o.InvoiceDate = today()
-		}
 		s.refreshCod(o)
 		s.awardPoints(o)
 		return nil
@@ -1169,27 +853,6 @@ func (a *App) orderPayment(w http.ResponseWriter, r *http.Request, u *User) (any
 	o.Paid = round2(o.Paid + in.Amount)
 	s.refreshCod(o)
 	return nil, nil
-}
-
-func (a *App) issueInvoice(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
-	s := a.st
-	var in struct{ ID int }
-	if err := dec(r, &in); err != nil {
-		return nil, err
-	}
-	o := s.orderByID(in.ID)
-	if o == nil {
-		return nil, bad("Order not found")
-	}
-	if o.Cancelled {
-		return nil, bad("Cannot issue an invoice for a cancelled order")
-	}
-	if o.InvoiceNo == "" {
-		o.InvoiceNo = s.number("inv", firstNonEmpty(s.D.Settings.InvPrefix, "INV-"))
-		o.InvoiceDate = today()
-		o.History = append(o.History, History{At: nowStr(), Status: o.Status, Note: "Invoice " + o.InvoiceNo + " issued", By: u.Name})
-	}
-	return map[string]string{"invoiceNo": o.InvoiceNo, "invoiceDate": o.InvoiceDate}, nil
 }
 
 func (a *App) deleteOrder(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
@@ -1321,7 +984,7 @@ func (a *App) saveReturn(w http.ResponseWriter, r *http.Request, u *User) (any, 
 		if statusIdx[o.Status] < 3 && o.Status != "returned" {
 			return bad("The order has not been shipped yet - cancel it instead of recording a return")
 		}
-		if in.Kind != "exchange" && in.Kind != "refund" && in.Kind != "dispute" {
+		if in.Kind != "exchange" && in.Kind != "refund" {
 			in.Kind = "return"
 		}
 		returned := map[int]int{}
@@ -1336,7 +999,7 @@ func (a *App) saveReturn(w http.ResponseWriter, r *http.Request, u *User) (any, 
 		for _, l := range o.Lines {
 			ordered[l.VariantID] += l.Qty
 		}
-		if len(in.Lines) == 0 && in.Kind != "refund" && in.Kind != "dispute" {
+		if len(in.Lines) == 0 && in.Kind != "refund" {
 			return bad("Choose the items being returned")
 		}
 		for i := range in.Lines {
@@ -1397,15 +1060,11 @@ func (a *App) saveReturn(w http.ResponseWriter, r *http.Request, u *User) (any, 
 				full = false
 			}
 		}
-		if full && in.Kind != "exchange" && in.Kind != "dispute" {
+		if full && in.Kind != "exchange" {
 			o.Status = "returned"
 			o.History = append(o.History, History{At: nowStr(), Status: "returned", Note: in.No, By: u.Name})
 		} else {
-			lbl := "Return "
-			if in.Kind == "dispute" {
-				lbl = "Dispute "
-			}
-			o.History = append(o.History, History{At: nowStr(), Status: o.Status, Note: lbl + in.No + firstNonEmpty("", " - "+in.Note), By: u.Name})
+			o.History = append(o.History, History{At: nowStr(), Status: o.Status, Note: "Return " + in.No, By: u.Name})
 		}
 		s.D.Returns = append(s.D.Returns, in)
 		return nil
@@ -1570,39 +1229,6 @@ func (a *App) deleteAd(w http.ResponseWriter, r *http.Request, u *User) (any, er
 	return nil, nil
 }
 
-func (a *App) saveExpense(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
-	s := a.st
-	var in Expense
-	if err := dec(r, &in); err != nil {
-		return nil, err
-	}
-	in.Title = strings.TrimSpace(in.Title)
-	if in.Title == "" {
-		return nil, bad("Enter expense description")
-	}
-	if in.Amount <= 0 {
-		return nil, bad("Enter the expense amount")
-	}
-	in.Date = firstNonEmpty(in.Date, today())
-	in.Category = firstNonEmpty(in.Category, "Other")
-	in.Method = validMethod(in.Method)
-	in.By = u.Name
-	if in.ID == 0 {
-		in.ID = s.nextID("expense")
-	}
-	upsertByID(&s.D.Expenses, in.ID, func(x *Expense) int { return x.ID }, in)
-	return nil, nil
-}
-
-func (a *App) deleteExpense(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
-	var in struct{ ID int }
-	if err := dec(r, &in); err != nil {
-		return nil, err
-	}
-	removeByID(&a.st.D.Expenses, in.ID, func(x *Expense) int { return x.ID })
-	return nil, nil
-}
-
 func (a *App) saveCode(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
 	s := a.st
 	var in DiscountCode
@@ -1661,17 +1287,11 @@ func (a *App) saveSettings(w http.ResponseWriter, r *http.Request, u *User) (any
 	if in.ThermalWidth != 58 {
 		in.ThermalWidth = 80
 	}
-	in.LabelSize = validLabelSize(in.LabelSize, "A6")
+	if in.LabelSize != "A5" {
+		in.LabelSize = "A6"
+	}
 	if in.DefaultLang != "si" {
 		in.DefaultLang = "en"
-	}
-	in.OrderPrefix = firstNonEmpty(in.OrderPrefix, "ORD-")
-	in.PoPrefix = firstNonEmpty(in.PoPrefix, "PO-")
-	in.GrnPrefix = firstNonEmpty(in.GrnPrefix, "GRN-")
-	in.InvPrefix = firstNonEmpty(in.InvPrefix, "INV-")
-	in.QuoPrefix = firstNonEmpty(in.QuoPrefix, "QUO-")
-	if in.CreditDays < 0 {
-		in.CreditDays = 0
 	}
 	if in.VatRate < 0 || in.VatRate > 100 {
 		return nil, bad("VAT rate must be between 0 and 100")
@@ -1741,7 +1361,7 @@ func (a *App) saveUser(w http.ResponseWriter, r *http.Request, u *User) (any, er
 	if in.Login == "" || strings.TrimSpace(in.Name) == "" {
 		return nil, bad("Name and username are required")
 	}
-	if in.Role != "admin" {
+	if in.Role != "admin" && in.Role != "warehouse" && in.Role != "accounts" {
 		in.Role = "sales"
 	}
 	for _, x := range s.D.Users {
@@ -1790,55 +1410,26 @@ func (a *App) backupNow(w http.ResponseWriter, r *http.Request, u *User) (any, e
 	s := a.st
 	dir := filepath.Join(s.dir, "backups")
 	_ = os.MkdirAll(dir, 0o755)
-	stamp := time.Now().Format("2006-01-02_150405")
-	name := "manual-" + stamp + ".json"
-	if err := writeJSONBackup(dir, name, &s.D); err != nil {
+	name := "manual-" + time.Now().Format("2006-01-02_150405") + ".json"
+	b, err := json.Marshal(&s.D)
+	if err != nil {
 		return nil, err
 	}
-	s.writeWorkbook()
-	cloudSynced := false
-	if bdir := strings.TrimSpace(a.cfg.BackupDir); bdir != "" {
-		if err := writeJSONBackup(bdir, name, &s.D); err == nil {
-			cloudSynced = true
-		}
-		if xb, err := s.workbook(); err == nil {
-			_ = os.WriteFile(filepath.Join(bdir, "LumiereSoftEcom.xlsx"), xb, 0o644)
-			_ = os.WriteFile(filepath.Join(bdir, "LumiereSoftEcom-"+stamp+".xlsx"), xb, 0o644)
-		}
+	if err := os.WriteFile(filepath.Join(dir, name), b, 0o644); err != nil {
+		return nil, err
 	}
-	return map[string]any{"name": name, "cloudSynced": cloudSynced}, nil
+	return map[string]string{"name": name}, nil
 }
 
 func (a *App) listBackups(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
-	seen := map[string]map[string]any{}
-	scan := func(dir string, cloud bool) {
-		if dir == "" {
-			return
+	dir := filepath.Join(a.st.dir, "backups")
+	es, _ := os.ReadDir(dir)
+	out := []map[string]any{}
+	for _, e := range es {
+		if strings.HasSuffix(e.Name(), ".json") {
+			info, _ := e.Info()
+			out = append(out, map[string]any{"name": e.Name(), "size": info.Size(), "time": info.ModTime().Format("2006-01-02 15:04")})
 		}
-		es, _ := os.ReadDir(dir)
-		for _, e := range es {
-			if strings.HasSuffix(e.Name(), ".json") {
-				info, _ := e.Info()
-				if cur, ok := seen[e.Name()]; ok {
-					if cloud {
-						cur["cloud"] = true
-					}
-					continue
-				}
-				seen[e.Name()] = map[string]any{
-					"name":  e.Name(),
-					"size":  info.Size(),
-					"time":  info.ModTime().Format("2006-01-02 15:04"),
-					"cloud": cloud,
-				}
-			}
-		}
-	}
-	scan(filepath.Join(a.st.dir, "backups"), false)
-	scan(strings.TrimSpace(a.cfg.BackupDir), true)
-	out := make([]map[string]any, 0, len(seen))
-	for _, v := range seen {
-		out = append(out, v)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i]["name"].(string) > out[j]["name"].(string) })
 	return out, nil
@@ -1852,9 +1443,6 @@ func (a *App) restore(w http.ResponseWriter, r *http.Request, u *User) (any, err
 	}
 	name := filepath.Base(in.Name)
 	b, err := os.ReadFile(filepath.Join(s.dir, "backups", name))
-	if err != nil && strings.TrimSpace(a.cfg.BackupDir) != "" {
-		b, err = os.ReadFile(filepath.Join(strings.TrimSpace(a.cfg.BackupDir), name))
-	}
 	if err != nil {
 		return nil, bad("Backup not found")
 	}
@@ -1972,313 +1560,6 @@ func (a *App) setLAN(w http.ResponseWriter, r *http.Request, u *User) (any, erro
 	a.cfg.LAN = in.On
 	a.saveConfig()
 	return map[string]string{"note": "Restart the app for this to take effect"}, nil
-}
-
-func (a *App) listCloudDrives(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
-	home, _ := os.UserHomeDir()
-	type cand struct {
-		Label string
-		Path  string
-	}
-	var cands []cand
-	add := func(label, p string) {
-		if p == "" {
-			return
-		}
-		if fi, err := os.Stat(p); err == nil && fi.IsDir() {
-			for _, c := range cands {
-				if strings.EqualFold(c.Path, p) {
-					return
-				}
-			}
-			cands = append(cands, cand{label, p})
-		}
-	}
-	if home != "" {
-		add("Box Drive", filepath.Join(home, "Box"))
-		add("Box Drive", filepath.Join(home, "Box Drive"))
-		add("Google Drive", filepath.Join(home, "Google Drive"))
-		add("Google Drive", filepath.Join(home, "My Drive"))
-		add("Dropbox", filepath.Join(home, "Dropbox"))
-	}
-	add("OneDrive", os.Getenv("OneDrive"))
-	add("OneDrive", os.Getenv("OneDriveCommercial"))
-	if home != "" {
-		add("OneDrive", filepath.Join(home, "OneDrive"))
-	}
-	if runtime.GOOS == "windows" {
-		for ch := 'D'; ch <= 'Z'; ch++ {
-			root := fmt.Sprintf("%c:\\", ch)
-			add("Google Drive", filepath.Join(root, "My Drive"))
-			add("Box Drive", filepath.Join(root, "Box"))
-		}
-	}
-	out := make([]map[string]string, 0, len(cands))
-	for _, c := range cands {
-		out = append(out, map[string]string{"label": c.Label, "path": c.Path})
-	}
-	return out, nil
-}
-
-func (a *App) pickFolder(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
-	if runtime.GOOS != "windows" {
-		return nil, bad("Folder picker is only available on Windows")
-	}
-	ps := `Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.Form; $f.TopMost = $true; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = 'Select cloud backup folder (Google Drive, Box Drive, OneDrive, etc.)'; $d.ShowNewFolderButton = $true; if ($d.ShowDialog($f) -eq 'OK') { [Console]::Out.Write($d.SelectedPath) }`
-	cmd := exec.Command("powershell", "-NoProfile", "-STA", "-WindowStyle", "Hidden", "-Command", ps)
-	out, err := cmd.Output()
-	if err != nil {
-		return nil, bad("Could not open folder picker")
-	}
-	p := strings.TrimSpace(string(out))
-	if p == "" {
-		return map[string]any{"cancelled": true}, nil
-	}
-	return map[string]any{"path": p}, nil
-}
-
-func (a *App) setBackupDir(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
-	var in struct{ Path string }
-	if err := dec(r, &in); err != nil {
-		return nil, err
-	}
-	p := strings.TrimSpace(in.Path)
-	if p == "" {
-		a.cfg.BackupDir = ""
-		a.saveConfig()
-		return map[string]any{"ok": true, "backupDir": ""}, nil
-	}
-	if fi, err := os.Stat(p); err != nil || !fi.IsDir() {
-		if err := os.MkdirAll(p, 0o755); err != nil {
-			return nil, bad("Cannot access this folder: %v", err)
-		}
-	}
-	base := strings.ToLower(filepath.Base(p))
-	if base != "lumieresoftecom-backups" && base != "backups" {
-		p = filepath.Join(p, "LumiereSoftEcom-Backups")
-	}
-	if err := os.MkdirAll(p, 0o755); err != nil {
-		return nil, bad("Cannot create backup folder: %v", err)
-	}
-	test := filepath.Join(p, ".write-test")
-	if err := os.WriteFile(test, []byte("ok"), 0o644); err != nil {
-		return nil, bad("This folder is not writable: %v", err)
-	}
-	_ = os.Remove(test)
-	a.cfg.BackupDir = p
-	a.saveConfig()
-	a.syncCloudLocked()
-	return map[string]any{"ok": true, "backupDir": p}, nil
-}
-
-func validLabelSize(s, def string) string {
-	s = strings.TrimSpace(s)
-	switch s {
-	case "A6", "A5", "4x6", "100x100", "80x50", "58x40", "50x25", "40x30", "38x25":
-		return s
-	}
-	if parts := strings.Split(strings.ToLower(s), "x"); len(parts) == 2 {
-		var w, h int
-		if _, err1 := fmt.Sscanf(parts[0], "%d", &w); err1 == nil {
-			if _, err2 := fmt.Sscanf(parts[1], "%d", &h); err2 == nil && w >= 25 && w <= 250 && h >= 15 && h <= 300 {
-				return fmt.Sprintf("%dx%d", w, h)
-			}
-		}
-	}
-	return def
-}
-
-// ---------- quotations ----------
-
-func (a *App) saveQuotation(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
-	s := a.st
-	var in Quotation
-	if err := dec(r, &in); err != nil {
-		return nil, err
-	}
-	if len(in.Lines) == 0 {
-		return nil, bad("Add at least one item to the quotation")
-	}
-	if !s.channelKnown(in.Channel) {
-		if len(s.D.Settings.Channels) > 0 {
-			in.Channel = s.D.Settings.Channels[0].Key
-		} else {
-			return nil, bad("Choose a sales channel")
-		}
-	}
-	loc := in.LocID
-	if loc == 0 && len(s.D.Locations) > 0 {
-		loc = s.D.Locations[0].ID
-	}
-	if s.locByID(loc) == nil {
-		return nil, bad("Choose a warehouse / location")
-	}
-	if in.Shipping < 0 {
-		return nil, bad("Shipping cannot be negative")
-	}
-	var old *Quotation
-	if in.ID != 0 {
-		old = s.quotationByID(in.ID)
-		if old == nil {
-			return nil, bad("Quotation not found")
-		}
-		if old.Status == "converted" {
-			return nil, bad("This quotation is already converted to an order")
-		}
-	}
-	var cust *Customer
-	if in.CustomerID != 0 {
-		cust = s.customerByID(in.CustomerID)
-		if cust == nil {
-			return nil, bad("Customer not found")
-		}
-	} else if p := s.customerByPhone(in.CPhone); p != nil {
-		cust = p
-	}
-	name := strings.TrimSpace(in.CName)
-	if cust != nil {
-		name = firstNonEmpty(name, cust.Name)
-		in.CustomerID = cust.ID
-		in.CPhone = firstNonEmpty(in.CPhone, cust.Phone)
-		in.CAddress = firstNonEmpty(in.CAddress, cust.Address)
-		in.CCity = firstNonEmpty(in.CCity, cust.City)
-	}
-	if name == "" {
-		return nil, bad("Customer name is required")
-	}
-	in.CName = name
-	var lines []OrderLine
-	for _, l := range in.Lines {
-		ref, ok := s.vidx[l.VariantID]
-		if !ok {
-			return nil, bad("An item on this quotation no longer exists")
-		}
-		w := l.Warranty
-		if w == 0 {
-			w = ref.P.WarrantyMonths
-		}
-		lines = append(lines, OrderLine{
-			VariantID: l.VariantID, Name: ref.P.Name, SKU: ref.V.SKU, Attrs: ref.V.Attrs,
-			Qty: l.Qty, Price: l.Price, Discount: l.Discount, Cost: s.unitCost(l.VariantID), Warranty: w,
-		})
-	}
-	tmp := Order{Lines: lines, Code: strings.TrimSpace(in.Code), ManualDisc: in.ManualDisc, Shipping: in.Shipping, Channel: in.Channel}
-	if err := s.compute(&tmp); err != nil {
-		return nil, err
-	}
-	st := in.Status
-	if st != "sent" && st != "accepted" && st != "declined" {
-		st = "draft"
-	}
-	if old != nil {
-		in.ID, in.No, in.Created, in.By = old.ID, old.No, old.Created, old.By
-	} else {
-		in.ID = s.nextID("quotation")
-		in.No = s.number("quo", firstNonEmpty(s.D.Settings.QuoPrefix, "QUO-"))
-		in.Created = nowStr()
-		in.By = u.Name
-	}
-	in.Date = firstNonEmpty(in.Date, today())
-	in.LocID = loc
-	in.Lines = lines
-	in.Subtotal = tmp.Subtotal
-	in.Code = tmp.Code
-	in.CodeDisc = tmp.CodeDisc
-	in.ManualDisc = tmp.ManualDisc
-	in.Vat = tmp.Vat
-	in.Total = tmp.Total
-	in.Status = st
-	upsertByID(&s.D.Quotations, in.ID, func(x *Quotation) int { return x.ID }, in)
-	return map[string]any{"id": in.ID, "no": in.No}, nil
-}
-
-func (a *App) quotationStatus(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
-	var in struct {
-		ID     int
-		Status string
-	}
-	if err := dec(r, &in); err != nil {
-		return nil, err
-	}
-	q := a.st.quotationByID(in.ID)
-	if q == nil {
-		return nil, bad("Quotation not found")
-	}
-	if q.Status == "converted" {
-		return nil, bad("This quotation is already converted to an order")
-	}
-	if in.Status != "draft" && in.Status != "sent" && in.Status != "accepted" && in.Status != "declined" {
-		return nil, bad("Invalid quotation status")
-	}
-	q.Status = in.Status
-	return nil, nil
-}
-
-func (a *App) convertQuotation(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
-	s := a.st
-	var in struct {
-		ID           int     `json:"id"`
-		PayMethod    string  `json:"payMethod"`
-		Paid         float64 `json:"paid"`
-		Status       string  `json:"status"`
-		DueDate      string  `json:"dueDate"`
-		IssueInvoice bool    `json:"issueInvoice"`
-	}
-	if err := dec(r, &in); err != nil {
-		return nil, err
-	}
-	var out *Order
-	err := s.atomic(func() error {
-		q := s.quotationByID(in.ID)
-		if q == nil {
-			return bad("Quotation not found")
-		}
-		if q.Status == "converted" {
-			return bad("This quotation is already converted to order %s", q.OrderNo)
-		}
-		if q.Status == "declined" {
-			return bad("Cannot convert a declined quotation")
-		}
-		oi := OrderIn{
-			Date: today(), Channel: q.Channel, ChannelRef: q.No,
-			CustomerID: q.CustomerID, CName: q.CName, CPhone: q.CPhone, CAddress: q.CAddress, CCity: q.CCity,
-			LocID: q.LocID, Lines: q.Lines, Code: q.Code, ManualDisc: q.ManualDisc, Shipping: q.Shipping,
-			PayMethod: firstNonEmpty(in.PayMethod, "credit"), Paid: in.Paid,
-			Status: firstNonEmpty(in.Status, "confirmed"), DueDate: in.DueDate,
-			Notes: q.Notes, Force: true, IssueInvoice: in.IssueInvoice,
-		}
-		o, commit, err := a.buildOrder(&oi, nil, u)
-		if err != nil {
-			return err
-		}
-		commit()
-		s.D.Orders = append(s.D.Orders, *o)
-		out = &s.D.Orders[len(s.D.Orders)-1]
-		q.Status = "converted"
-		q.OrderID = out.ID
-		q.OrderNo = out.No
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return map[string]any{"id": out.ID, "no": out.No, "invoiceNo": out.InvoiceNo}, nil
-}
-
-func (a *App) deleteQuotation(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
-	var in struct{ ID int }
-	if err := dec(r, &in); err != nil {
-		return nil, err
-	}
-	q := a.st.quotationByID(in.ID)
-	if q == nil {
-		return nil, bad("Quotation not found")
-	}
-	if q.Status == "converted" {
-		return nil, bad("Cannot delete a converted quotation")
-	}
-	removeByID(&a.st.D.Quotations, in.ID, func(x *Quotation) int { return x.ID })
-	return nil, nil
 }
 
 var _ = http.StatusOK

@@ -11,6 +11,9 @@ const t = s => (LANG === 'si' && typeof SI !== 'undefined' && SI[s]) || s;
 const num = v => { const n = parseFloat(String(v).replace(/,/g, '')); return isFinite(n) ? n : 0; };
 const r2 = n => Math.round((n + Number.EPSILON) * 100) / 100;
 const isAdmin = () => S && S.me.role === 'admin';
+const can = p => { const r = S.me.role; if (!p) return true; if (p === 'admin') return r === 'admin'; if (p === 'stock' || p === 'buy') return r === 'admin' || r === 'warehouse'; if (p === 'money') return r === 'admin' || r === 'accounts'; return false; };
+const seeCost = () => S.me.role !== 'sales';
+const roleLabel = r => t({ admin: 'Owner / Admin', sales: 'Sales staff', warehouse: 'Warehouse / Purchasing', accounts: 'Accountant' }[r] || r);
 function money(n) {
   return (S ? S.settings.currency : 'Rs.') + ' ' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
@@ -41,28 +44,28 @@ async function act(fn, okMsg) {
 }
 
 // ====== indexes ======
-let VX = {}, CX = {}, KX = {}, OX = {}, LX = {}, POX = {}, PRX = {}, QX = {};
+let VX = {}, CX = {}, KX = {}, OX = {}, LX = {}, SX = {};
 function index() {
   // Go encodes empty slices as null - make them arrays
-  for (const k of ['products', 'orders', 'customers', 'suppliers', 'couriers', 'codes', 'returns', 'remits', 'ads', 'moves', 'purchaseOrders', 'purchases', 'quotations', 'expenses', 'users', 'locations']) S[k] = S[k] || [];
+  for (const k of ['products', 'orders', 'customers', 'suppliers', 'couriers', 'codes', 'returns', 'remits', 'ads', 'moves', 'purchases', 'users', 'locations', 'pos', 'supPays', 'pReturns', 'expenses', 'takes', 'audit']) S[k] = S[k] || [];
   S.stock = S.stock || {};
   S.products.forEach(p => { p.variants = p.variants || []; p.bundle = p.bundle || []; });
   S.orders.forEach(o => { o.lines = o.lines || []; o.payments = o.payments || []; o.history = o.history || []; });
-  S.quotations.forEach(q => { q.lines = q.lines || []; });
   S.returns.forEach(r => { r.lines = r.lines || []; });
   S.remits.forEach(r => { r.orderIds = r.orderIds || []; });
-  S.purchaseOrders.forEach(po => { po.lines = po.lines || []; });
-  S.purchases.forEach(r => { r.lines = r.lines || []; r.payments = r.payments || []; });
+  S.purchases.forEach(r => { r.lines = r.lines || []; });
+  S.pos.forEach(r => { r.lines = r.lines || []; });
+  S.pReturns.forEach(r => { r.lines = r.lines || []; });
+  S.takes.forEach(r => { r.lines = r.lines || []; });
+  S.settings.expenseCats = S.settings.expenseCats || [];
   S.settings.channels = S.settings.channels || [];
-  VX = {}; CX = {}; KX = {}; OX = {}; LX = {}; POX = {}; PRX = {}; QX = {};
+  VX = {}; CX = {}; KX = {}; OX = {}; LX = {}; SX = {};
   for (const p of S.products) for (const v of p.variants) VX[v.id] = { p, v };
   for (const c of S.customers) CX[c.id] = c;
   for (const c of S.couriers) KX[c.id] = c;
   for (const o of S.orders) OX[o.id] = o;
   for (const l of S.locations) LX[l.id] = l;
-  for (const po of S.purchaseOrders) POX[po.id] = po;
-  for (const pr of S.purchases) PRX[pr.id] = pr;
-  for (const q of S.quotations) QX[q.id] = q;
+  for (const s of S.suppliers) SX[s.id] = s;
 }
 const stockAt = (v, l) => S.stock[v + ':' + l] || 0;
 const stockTotal = v => S.locations.reduce((a, l) => a + stockAt(v, l.id), 0);
@@ -85,19 +88,9 @@ function availTotal(vid) {
 const vName = vid => { const r = VX[vid]; return r ? r.p.name + (r.v.attrs ? ' - ' + r.v.attrs : '') : '(deleted item)'; };
 const chName = k => { const c = S.settings.channels.find(x => x.key === k); return c ? c.name : k; };
 const STATUSES = ['new', 'confirmed', 'packed', 'shipped', 'delivered'];
-const stLabel = s => t({ new: 'New', confirmed: 'Confirmed', packed: 'Packed', shipped: 'Shipped', delivered: 'Delivered', cancelled: 'Cancelled', returned: 'Returned', draft: 'Draft', ordered: 'Ordered', partial: 'Partial', received: 'Received', sent: 'Sent', accepted: 'Accepted', converted: 'Converted', declined: 'Declined' }[s] || s);
+const stLabel = s => t({ new: 'New', confirmed: 'Confirmed', packed: 'Packed', shipped: 'Shipped', delivered: 'Delivered', cancelled: 'Cancelled', returned: 'Returned' }[s] || s);
 const stBadge = s => `<span class="badge b-${esc(s)}">${esc(stLabel(s))}</span>`;
 const payLabel = m => t({ cash: 'Cash', card: 'Card', bank: 'Bank transfer', online: 'Online payment', cod: 'Cash on delivery (COD)', credit: 'Credit (pay later)' }[m] || m);
-const orderDueDate = o => o.dueDate || addDays(o.invoiceDate || o.date, S.settings.creditDays ?? 14);
-function overdueDays(o) {
-  if (!o || o.cancelled || o.status === 'returned') return 0;
-  if (r2(o.total - (o.returnedValue || 0) - o.paid) <= 0.005) return 0;
-  if (o.payMethod === 'cod' && !o.dueDate) return 0;
-  if (!o.dueDate && o.payMethod !== 'credit' && !o.invoiceNo) return 0;
-  const due = orderDueDate(o), td = today();
-  if (due >= td) return 0;
-  return Math.max(1, Math.round((new Date(td + 'T00:00:00') - new Date(due + 'T00:00:00')) / 86400000));
-}
 
 // ====== modal ======
 const modalStack = [];
@@ -162,24 +155,14 @@ function parseCSV(text) {
 // ====== shell / router ======
 const PAGES = {};   // name -> {title, icon, roles, render(), mount()}
 function navItems() {
-  const adm = isAdmin();
   const newCount = S.orders.filter(o => o.status === 'new' && !o.cancelled).length;
-  const openQuoCount = S.quotations.filter(q => ['draft', 'sent', 'accepted'].includes(q.status)).length;
-  const unpaidInvCount = S.orders.filter(o => o.invoiceNo && !o.cancelled && r2(o.total - (o.returnedValue || 0) - o.paid) > 0.005).length;
-  const openPoCount = adm ? S.purchaseOrders.filter(po => ['draft', 'ordered', 'partial'].includes(po.status)).length : 0;
   const items = [
-    ['dashboard', '▦', 'Dashboard'],
-    ...(adm ? [['purchasing', '📋', 'Purchasing', openPoCount]] : []),
-    ['products', '📦', 'Products'],
-    ['stock', '🏬', 'Stock'],
-    ['quotations', '📝', 'Quotations', openQuoCount],
-    ['orders', '🧾', 'Orders', newCount],
-    ['invoices', '📄', 'Invoices', unpaidInvCount],
-    ['customers', '👥', 'Customers'],
-    ['delivery', '🚚', 'Couriers & COD'],
-    ['returns', '↩', 'Returns']
+    ['dashboard', '▦', 'Dashboard'], ['orders', '🧾', 'Orders', newCount], ['products', '📦', 'Products'], ['stock', '🏬', 'Stock'],
+    ['customers', '👥', 'Customers'], ['delivery', '🚚', 'Couriers & COD'], ['returns', '↩', 'Returns']
   ];
-  if (adm) items.push(['marketing', '📣', 'Marketing'], ['reports', '📈', 'Reports'], ['settings', '⚙', 'Settings']);
+  if (S.me.role !== 'sales') items.splice(4, 0, ['purchasing', '🛒', 'Purchasing']);
+  if (can('money')) items.push(['accounts', '💰', 'Accounts'], ['marketing', '📣', 'Marketing'], ['reports', '📈', 'Reports']);
+  if (isAdmin()) items.push(['settings', '⚙', 'Settings']);
   return items;
 }
 function route() { return (location.hash.replace(/^#\/?/, '') || 'dashboard').split('/')[0]; }
@@ -188,14 +171,13 @@ function render() {
   if (!S) return;
   const r = PAGES[route()] ? route() : 'dashboard';
   const pg = PAGES[r];
-  const logo = S.settings.logo ? `<img src="${esc(S.settings.logo)}" alt="">` : 'L';
   const scroll = $('.page') ? $('.page').scrollTop : 0;
   $('#app').innerHTML = `<div class="layout">
     <aside class="side">
-      <div class="brand"><div class="logo">${logo}</div><div><b>LUMIERE SOFT</b><small>Ecom</small></div></div>
+      <div class="brand"><div class="logo"><img src="logo.jpg" alt=""></div><div><b>LUMISOFT</b><small>ECOM</small></div></div>
       <nav class="nav">${navItems().map(([k, ic, name, c]) => `<a href="#/${k}" class="${r === k ? 'on' : ''}"><span class="ic">${ic}</span><span>${esc(t(name))}</span>${c ? `<span class="cnt">${c}</span>` : ''}</a>`).join('')}</nav>
-      <div class="side-foot"><div class="who">${esc(S.me.name)}</div><div>${S.me.role === 'admin' ? t('Owner / Admin') : t('Sales staff')}</div>
-        <div class="flex sp8"><button class="link" style="color:var(--side-ink)" id="logout">${t('Sign out')}</button>${isAdmin() && S.app.mode !== 'web' ? `<button class="link" style="color:var(--side-ink)" id="quit">${t('Close app')}</button>` : ''}</div></div>
+      <div class="side-foot"><div class="who">${esc(S.me.name)}</div><div>${esc(roleLabel(S.me.role))}</div>
+        <div class="flex sp8"><button class="link" style="color:var(--side-ink)" id="logout">${t('Sign out')}</button>${isAdmin() ? `<button class="link" style="color:var(--side-ink)" id="quit">${t('Close app')}</button>` : ''}</div></div>
     </aside>
     <div class="main">
       <div class="top"><h1>${esc(t(pg.title))}</h1>
@@ -205,7 +187,7 @@ function render() {
       <div class="page" id="page">${pg.render()}</div>
     </div></div>`;
   $('#logout').onclick = async () => { await api('POST', '/api/logout').catch(() => {}); S = null; bootLogin(); };
-  const q = $('#quit'); if (q) q.onclick = async () => { if (await confirmBox(t('Close LUMIERE SOFT Ecom? Your data is saved automatically.'))) { await api('POST', '/api/quit').catch(() => {}); document.body.innerHTML = '<div class="login"><div class="card">' + esc(t('The app has been closed. You can close this tab.')) + '</div></div>'; } };
+  const q = $('#quit'); if (q) q.onclick = async () => { if (await confirmBox(t('Close LUMISOFT ECOM? Your data is saved automatically.'))) { await api('POST', '/api/quit').catch(() => {}); document.body.innerHTML = '<div class="login"><div class="card">' + esc(t('The app has been closed. You can close this tab.')) + '</div></div>'; } };
   $$('#langseg button').forEach(b => b.onclick = () => setLang(b.dataset.l));
   if (pg.mount) pg.mount($('#page'));
 }

@@ -32,10 +32,9 @@ const appName = "LUMIERE SOFT Ecom"
 const appVersion = "1.0"
 
 type Config struct {
-	DataDir   string `json:"dataDir"`
-	BackupDir string `json:"backupDir"`
-	LAN       bool   `json:"lan"`
-	Port      int    `json:"port"`
+	DataDir string `json:"dataDir"`
+	LAN     bool   `json:"lan"`
+	Port    int    `json:"port"`
 }
 
 type sess struct {
@@ -103,8 +102,8 @@ func (a *App) h(role string, mutate bool, fn handler) http.HandlerFunc {
 			writeJSON(w, 401, map[string]string{"error": "Please sign in"})
 			return
 		}
-		if role == "admin" && u.Role != "admin" {
-			writeJSON(w, 403, map[string]string{"error": "Only the Owner/Admin can do this"})
+		if !canDo(u.Role, role) {
+			writeJSON(w, 403, map[string]string{"error": "You do not have permission to do this"})
 			return
 		}
 		a.st.mu.Lock()
@@ -126,6 +125,10 @@ func (a *App) h(role string, mutate bool, fn handler) http.HandlerFunc {
 			return
 		}
 		if mutate {
+			a.st.D.Audit = append(a.st.D.Audit, AuditEntry{At: nowStr(), User: uu.Name, Action: strings.TrimPrefix(r.URL.Path, "/api/")})
+			if n := len(a.st.D.Audit); n > 4000 {
+				a.st.D.Audit = append([]AuditEntry(nil), a.st.D.Audit[n-3000:]...)
+			}
 			if err := a.st.saveLocked(); err != nil {
 				log.Println("save failed:", err)
 				writeJSON(w, 500, map[string]string{"error": "Could not save data: " + err.Error()})
@@ -185,63 +188,75 @@ func (a *App) userFrom(r *http.Request) *User {
 func (a *App) state(u *User) map[string]any {
 	s := a.st
 	d := &s.D
-	admin := u.Role == "admin"
+	role := u.Role
+	adm := role == "admin"
+	seeCost := role != "sales"
+	money := canDo(role, "money")
+	buy := role != "sales"
 	m := map[string]any{
 		"me":        map[string]any{"id": u.ID, "name": u.Name, "login": u.Login, "role": u.Role, "lang": u.Lang},
 		"settings":  d.Settings,
 		"locations": d.Locations,
 		"stock":     d.Stock,
 		"customers": d.Customers,
-		"suppliers": d.Suppliers,
 		"couriers":  d.Couriers,
 		"codes":     d.Codes,
 		"returns":   d.Returns,
-		"quotations": d.Quotations,
-		"app":       map[string]any{"name": appName, "version": appVersion, "mode": "desktop", "dataDir": s.dir, "backupDir": a.cfg.BackupDir, "lan": a.cfg.LAN, "port": a.cfg.Port, "urls": lanURLs(a.cfg.Port)},
+		"takes":     d.Takes,
+		"app":       map[string]any{"name": appName, "version": appVersion, "dataDir": s.dir, "lan": a.cfg.LAN, "port": a.cfg.Port, "urls": lanURLs(a.cfg.Port)},
 	}
-	if admin {
+	if seeCost {
 		m["products"] = d.Products
 		m["orders"] = d.Orders
-		m["remits"] = d.Remits
-		m["ads"] = d.Ads
-		m["purchaseOrders"] = d.PurchaseOrders
+	} else {
+		prods := make([]Product, len(d.Products))
+		for i, p := range d.Products {
+			p.Variants = append([]Variant(nil), p.Variants...)
+			for j := range p.Variants {
+				p.Variants[j].Cost = 0
+			}
+			prods[i] = p
+		}
+		m["products"] = prods
+		ords := make([]Order, len(d.Orders))
+		for i, o := range d.Orders {
+			o.Lines = append([]OrderLine(nil), o.Lines...)
+			for j := range o.Lines {
+				o.Lines[j].Cost = 0
+			}
+			o.Commission = 0
+			ords[i] = o
+		}
+		m["orders"] = ords
+	}
+	if buy {
+		m["suppliers"] = d.Suppliers
+		m["pos"] = d.POs
 		m["purchases"] = d.Purchases
-		m["expenses"] = d.Expenses
-		m["users"] = safeUsers(d.Users)
+		m["pReturns"] = d.PReturns
 		mv := d.Moves
 		if len(mv) > 800 {
 			mv = mv[len(mv)-800:]
 		}
 		m["moves"] = mv
-		return m
+	} else {
+		m["suppliers"], m["pos"], m["purchases"], m["pReturns"], m["moves"] = []Supplier{}, []PurchaseOrder{}, []Purchase{}, []PurchaseReturn{}, []Move{}
 	}
-	// sales staff: hide costs and money-in-business data
-	prods := make([]Product, len(d.Products))
-	for i, p := range d.Products {
-		p.Variants = append([]Variant(nil), p.Variants...)
-		for j := range p.Variants {
-			p.Variants[j].Cost = 0
+	if money {
+		m["remits"], m["ads"], m["expenses"], m["supPays"] = d.Remits, d.Ads, d.Expenses, d.SupPays
+	} else {
+		m["remits"], m["ads"], m["expenses"], m["supPays"] = []Remit{}, []Ad{}, []Expense{}, []SupplierPayment{}
+	}
+	if adm {
+		m["users"] = safeUsers(d.Users)
+		au := d.Audit
+		if len(au) > 400 {
+			au = au[len(au)-400:]
 		}
-		prods[i] = p
+		m["audit"] = au
+	} else {
+		m["users"], m["audit"] = []any{}, []AuditEntry{}
 	}
-	m["products"] = prods
-	ords := make([]Order, len(d.Orders))
-	for i, o := range d.Orders {
-		o.Lines = append([]OrderLine(nil), o.Lines...)
-		for j := range o.Lines {
-			o.Lines[j].Cost = 0
-		}
-		o.Commission = 0
-		ords[i] = o
-	}
-	m["orders"] = ords
-	m["remits"] = []Remit{}
-	m["ads"] = []Ad{}
-	m["purchaseOrders"] = []PurchaseOrder{}
-	m["purchases"] = []Purchase{}
-	m["expenses"] = []Expense{}
-	m["users"] = []any{}
-	m["moves"] = []Move{}
 	return m
 }
 
@@ -358,7 +373,6 @@ func main() {
 	a.st.mu.Lock()
 	_ = a.st.saveLocked()
 	a.st.writeWorkbook()
-	a.syncCloudLocked()
 	a.st.mu.Unlock()
 	_ = a.srv.Close()
 }
@@ -378,7 +392,6 @@ func (a *App) autosaver() {
 		a.st.mu.Lock()
 		a.st.writeWorkbook()
 		a.st.dailyBackup()
-		a.syncCloudLocked()
 		a.st.mu.Unlock()
 	}
 }
@@ -401,66 +414,26 @@ func (s *Store) writeWorkbook() {
 	}
 }
 
-func writeJSONBackup(dir, name string, d *Data) error {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	b, err := json.Marshal(d)
+func (s *Store) dailyBackup() {
+	dir := filepath.Join(s.dir, "backups")
+	_ = os.MkdirAll(dir, 0o755)
+	p := filepath.Join(dir, "auto-"+today()+".json")
+	b, err := json.Marshal(&s.D)
 	if err != nil {
-		return err
+		return
 	}
-	tmp := filepath.Join(dir, name+".tmp")
-	dst := filepath.Join(dir, name)
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, dst)
-}
-
-func pruneAutoBackups(dir string, keep int) {
+	_ = os.WriteFile(p, b, 0o644) // overwritten through the day => latest state of that day
 	es, _ := os.ReadDir(dir)
 	var autos []string
 	for _, e := range es {
-		if strings.HasPrefix(e.Name(), "auto-") && strings.HasSuffix(e.Name(), ".json") {
+		if strings.HasPrefix(e.Name(), "auto-") {
 			autos = append(autos, e.Name())
 		}
 	}
 	sort.Strings(autos)
-	for len(autos) > keep {
+	for len(autos) > 30 {
 		_ = os.Remove(filepath.Join(dir, autos[0]))
 		autos = autos[1:]
-	}
-}
-
-func (s *Store) dailyBackup() {
-	dir := filepath.Join(s.dir, "backups")
-	if err := writeJSONBackup(dir, "auto-"+today()+".json", &s.D); err != nil {
-		log.Println("daily backup:", err)
-		return
-	}
-	pruneAutoBackups(dir, 30)
-}
-
-func (a *App) syncCloudLocked() {
-	bdir := strings.TrimSpace(a.cfg.BackupDir)
-	if bdir == "" {
-		return
-	}
-	if err := os.MkdirAll(bdir, 0o755); err != nil {
-		log.Println("cloud backup dir:", err)
-		return
-	}
-	if b, err := a.st.workbook(); err == nil {
-		p := filepath.Join(bdir, "LumiereSoftEcom.xlsx")
-		tmp := p + ".tmp"
-		if err := os.WriteFile(tmp, b, 0o644); err == nil {
-			if err := os.Rename(tmp, p); err != nil {
-				_ = os.Remove(tmp)
-			}
-		}
-	}
-	if err := writeJSONBackup(bdir, "auto-"+today()+".json", &a.st.D); err == nil {
-		pruneAutoBackups(bdir, 30)
 	}
 }
 
@@ -502,48 +475,51 @@ func (a *App) routes(mux *http.ServeMux) {
 		return nil, nil
 	}))
 
-	// products, purchasing & stock
-	mux.HandleFunc("POST /api/products", a.h("admin", true, a.saveProduct))
-	mux.HandleFunc("POST /api/products/delete", a.h("admin", true, a.deleteProduct))
-	mux.HandleFunc("POST /api/po", a.h("admin", true, a.savePO))
-	mux.HandleFunc("POST /api/po/status", a.h("admin", true, a.poStatus))
-	mux.HandleFunc("POST /api/po/delete", a.h("admin", true, a.deletePO))
-	mux.HandleFunc("POST /api/stock/in", a.h("admin", true, a.stockIn))
-	mux.HandleFunc("POST /api/purchases/payment", a.h("admin", true, a.purchasePayment))
-	mux.HandleFunc("POST /api/stock/adjust", a.h("admin", true, a.stockAdjust))
-	mux.HandleFunc("POST /api/stock/transfer", a.h("admin", true, a.stockTransfer))
-	mux.HandleFunc("POST /api/locations", a.h("admin", true, a.saveLocation))
-	mux.HandleFunc("POST /api/suppliers", a.h("admin", true, a.saveSupplier))
+	// products & stock
+	mux.HandleFunc("POST /api/products", a.h("stock", true, a.saveProduct))
+	mux.HandleFunc("POST /api/products/delete", a.h("stock", true, a.deleteProduct))
+	mux.HandleFunc("POST /api/stock/in", a.h("buy", true, a.stockIn))
+	mux.HandleFunc("POST /api/stock/adjust", a.h("stock", true, a.stockAdjust))
+	mux.HandleFunc("POST /api/stock/transfer", a.h("stock", true, a.stockTransfer))
+	mux.HandleFunc("POST /api/locations", a.h("stock", true, a.saveLocation))
+	mux.HandleFunc("POST /api/suppliers", a.h("buy", true, a.saveSupplier))
 
 	// customers
 	mux.HandleFunc("POST /api/customers", a.h("", true, a.saveCustomer))
 	mux.HandleFunc("POST /api/customers/delete", a.h("admin", true, a.deleteCustomer))
 
-	// quotations, orders & invoicing
-	mux.HandleFunc("POST /api/quotations", a.h("", true, a.saveQuotation))
-	mux.HandleFunc("POST /api/quotations/status", a.h("", true, a.quotationStatus))
-	mux.HandleFunc("POST /api/quotations/convert", a.h("", true, a.convertQuotation))
-	mux.HandleFunc("POST /api/quotations/delete", a.h("", true, a.deleteQuotation))
+	// orders
 	mux.HandleFunc("POST /api/orders", a.h("", true, a.saveOrder))
 	mux.HandleFunc("POST /api/orders/status", a.h("", true, a.orderStatus))
 	mux.HandleFunc("POST /api/orders/payment", a.h("", true, a.orderPayment))
-	mux.HandleFunc("POST /api/orders/invoice", a.h("", true, a.issueInvoice))
 	mux.HandleFunc("POST /api/orders/delete", a.h("admin", true, a.deleteOrder))
 	mux.HandleFunc("POST /api/orders/import", a.h("", true, a.importOrders))
 	mux.HandleFunc("POST /api/returns", a.h("", true, a.saveReturn))
 
-	// couriers & COD
-	mux.HandleFunc("POST /api/couriers", a.h("admin", true, a.saveCourier))
-	mux.HandleFunc("POST /api/remit", a.h("admin", true, a.saveRemit))
-	mux.HandleFunc("POST /api/remit/delete", a.h("admin", true, a.deleteRemit))
+	// purchasing
+	mux.HandleFunc("POST /api/po", a.h("buy", true, a.savePO))
+	mux.HandleFunc("POST /api/po/status", a.h("buy", true, a.poStatus))
+	mux.HandleFunc("POST /api/po/delete", a.h("buy", true, a.deletePO))
+	mux.HandleFunc("POST /api/grn/void", a.h("buy", true, a.voidGRN))
+	mux.HandleFunc("POST /api/preturns", a.h("buy", true, a.savePurchaseReturn))
+	mux.HandleFunc("POST /api/suppay", a.h("money", true, a.saveSupplierPayment))
+	mux.HandleFunc("POST /api/suppay/delete", a.h("money", true, a.deleteSupplierPayment))
+	mux.HandleFunc("POST /api/expenses", a.h("money", true, a.saveExpense))
+	mux.HandleFunc("POST /api/takes", a.h("stock", true, a.newTake))
+	mux.HandleFunc("POST /api/takes/save", a.h("stock", true, a.saveTake))
+	mux.HandleFunc("POST /api/takes/post", a.h("stock", true, a.postTake))
+	mux.HandleFunc("POST /api/takes/delete", a.h("stock", true, a.deleteTake))
 
-	// marketing, codes, expenses
-	mux.HandleFunc("POST /api/ads", a.h("admin", true, a.saveAd))
-	mux.HandleFunc("POST /api/ads/delete", a.h("admin", true, a.deleteAd))
-	mux.HandleFunc("POST /api/codes", a.h("admin", true, a.saveCode))
-	mux.HandleFunc("POST /api/codes/delete", a.h("admin", true, a.deleteCode))
-	mux.HandleFunc("POST /api/expenses", a.h("admin", true, a.saveExpense))
-	mux.HandleFunc("POST /api/expenses/delete", a.h("admin", true, a.deleteExpense))
+	// couriers & COD
+	mux.HandleFunc("POST /api/couriers", a.h("stock", true, a.saveCourier))
+	mux.HandleFunc("POST /api/remit", a.h("money", true, a.saveRemit))
+	mux.HandleFunc("POST /api/remit/delete", a.h("money", true, a.deleteRemit))
+
+	// marketing, codes
+	mux.HandleFunc("POST /api/ads", a.h("money", true, a.saveAd))
+	mux.HandleFunc("POST /api/ads/delete", a.h("money", true, a.deleteAd))
+	mux.HandleFunc("POST /api/codes", a.h("money", true, a.saveCode))
+	mux.HandleFunc("POST /api/codes/delete", a.h("money", true, a.deleteCode))
 
 	// admin
 	mux.HandleFunc("POST /api/settings", a.h("admin", true, a.saveSettings))
@@ -552,11 +528,8 @@ func (a *App) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/backups", a.h("admin", false, a.listBackups))
 	mux.HandleFunc("POST /api/restore", a.h("admin", true, a.restore))
 	mux.HandleFunc("POST /api/datafolder", a.h("admin", true, a.setDataFolder))
-	mux.HandleFunc("GET /api/clouddrives", a.h("admin", false, a.listCloudDrives))
-	mux.HandleFunc("POST /api/pickfolder", a.h("admin", false, a.pickFolder))
-	mux.HandleFunc("POST /api/backupdir", a.h("admin", false, a.setBackupDir))
 	mux.HandleFunc("POST /api/lan", a.h("admin", false, a.setLAN))
-	mux.HandleFunc("GET /api/export.xlsx", a.h("admin", false, func(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
+	mux.HandleFunc("GET /api/export.xlsx", a.h("money", false, func(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
 		b, err := a.st.workbook()
 		if err != nil {
 			return nil, err

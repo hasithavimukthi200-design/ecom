@@ -16,14 +16,14 @@ PAGES.products = {
       if (q && !(`${p.name} ${p.category} ${p.variants.map(v => v.sku + ' ' + v.attrs + ' ' + v.barcode).join(' ')}`.toLowerCase().includes(q))) return false;
       return true;
     }).sort((a, b) => a.name.localeCompare(b.name));
-    const adm = isAdmin();
+    const adm = can('stock'), sc = seeCost();
     return `${pageBar(`${adm ? `<button class="btn pri" id="p-new">+ ${t('New product')}</button>` : ''}<span class="sp"></span>
       <select id="p-cat"><option value="">${t('All categories')}</option>${cats.map(c => `<option ${u.cat === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
       <select id="p-kind"><option value="">${t('All types')}</option>${[['physical', 'Physical'], ['digital', 'Digital'], ['service', 'Service']].map(([k, l]) => `<option value="${k}" ${u.kind === k ? 'selected' : ''}>${t(l)}</option>`).join('')}</select>
       <select id="p-show">${[['active', 'Active'], ['inactive', 'Inactive'], ['all', 'All']].map(([k, l]) => `<option value="${k}" ${u.show === k ? 'selected' : ''}>${t(l)}</option>`).join('')}</select>
       <input id="p-q" placeholder="${esc(t('Search name, SKU, barcode...'))}" value="${esc(u.q)}" style="min-width:240px">`)}
-    <div class="tw">${list.length ? `<table><thead><tr><th>${t('Product')}</th><th>${t('Category')}</th><th>${t('Type')}</th><th>${t('Variants / SKU')}</th><th class="num">${t('Price')}</th>${adm ? `<th class="num">${t('Cost')}</th>` : ''}<th class="num">${t('Stock')}</th><th>${t('Warranty')}</th></tr></thead><tbody>
-    ${list.map(p => { const ps = p.variants.map(v => v.price), mn = Math.min(...ps), mx = Math.max(...ps), st = prodStock(p), cs = p.variants.map(v => v.cost); return `<tr class="click" data-id="${p.id}"><td><b>${esc(p.name)}</b>${p.isBundle ? ' <span class="tag">bundle</span>' : ''}${p.active ? '' : ' <span class="badge b-bad">inactive</span>'}</td><td>${esc(p.category)}</td><td>${t({ physical: 'Physical', digital: 'Digital', service: 'Service' }[p.kind])}</td><td>${p.variants.length > 1 ? p.variants.length + ' ' + t('variants') : esc(p.variants[0].sku)}<div class="muted small">${esc(p.variants.slice(0, 3).map(v => v.attrs).filter(Boolean).join(', '))}${p.variants.length > 3 ? '…' : ''}</div></td><td class="num">${mn === mx ? money(mn) : money(mn) + ' - ' + money(mx)}</td>${adm ? `<td class="num">${money(Math.min(...cs))}${Math.min(...cs) !== Math.max(...cs) ? '+' : ''}</td>` : ''}<td class="num">${st === null ? '-' : `<span class="badge ${st <= 0 ? 'b-bad' : 'b-ok'}">${st}</span>`}</td><td>${p.warrantyMonths ? p.warrantyMonths + ' ' + t('months') : '-'}</td></tr>`; }).join('')}</tbody></table>` : empty('No products yet.')}</div>`;
+    <div class="tw">${list.length ? `<table><thead><tr><th>${t('Product')}</th><th>${t('Category')}</th><th>${t('Type')}</th><th>${t('Variants / SKU')}</th><th class="num">${t('Price')}</th>${sc ? `<th class="num">${t('Cost')}</th>` : ''}<th class="num">${t('Stock')}</th><th>${t('Warranty')}</th></tr></thead><tbody>
+    ${list.map(p => { const ps = p.variants.map(v => v.price), mn = Math.min(...ps), mx = Math.max(...ps), st = prodStock(p), cs = p.variants.map(v => v.cost); return `<tr class="click" data-id="${p.id}"><td><b>${esc(p.name)}</b>${p.isBundle ? ' <span class="tag">bundle</span>' : ''}${p.active ? '' : ' <span class="badge b-bad">inactive</span>'}</td><td>${esc(p.category)}</td><td>${t({ physical: 'Physical', digital: 'Digital', service: 'Service' }[p.kind])}</td><td>${p.variants.length > 1 ? p.variants.length + ' ' + t('variants') : esc(p.variants[0].sku)}<div class="muted small">${esc(p.variants.slice(0, 3).map(v => v.attrs).filter(Boolean).join(', '))}${p.variants.length > 3 ? '…' : ''}</div></td><td class="num">${mn === mx ? money(mn) : money(mn) + ' - ' + money(mx)}</td>${sc ? `<td class="num">${money(Math.min(...cs))}${Math.min(...cs) !== Math.max(...cs) ? '+' : ''}</td>` : ''}<td class="num">${st === null ? '-' : `<span class="badge ${st <= 0 ? 'b-bad' : 'b-ok'}">${st}</span>`}</td><td>${p.warrantyMonths ? p.warrantyMonths + ' ' + t('months') : '-'}</td></tr>`; }).join('')}</tbody></table>` : empty('No products yet.')}</div>`;
   },
   mount(el) {
     const u = UI.products, rr = () => render();
@@ -35,7 +35,7 @@ PAGES.products = {
 };
 
 function productForm(id) {
-  const adm = isAdmin(), ex = id ? S.products.find(p => p.id === id) : null;
+  const adm = can('stock'), ex = id ? S.products.find(p => p.id === id) : null;
   const p = ex ? JSON.parse(JSON.stringify(ex)) : { id: 0, name: '', category: '', kind: 'physical', unit: '', warrantyMonths: S.settings.warrantyMonths || 0, active: true, isBundle: false, bundle: [], variants: [{ id: 0, sku: '', barcode: '', attrs: '', price: 0, cost: 0, reorder: 0 }], notes: '' };
   const cats = [...new Set(S.products.map(x => x.category).filter(Boolean))];
   const ro = adm ? '' : 'disabled';
@@ -54,14 +54,9 @@ function productForm(id) {
   function drawVars() {
     const phys = p.kind === 'physical' && !p.isBundle;
     m.q('#vh').textContent = p.isBundle ? t('Bundle price') : t('Variants (size / colour / model)');
-    m.q('#vars').innerHTML = `<div class="tw"><table><thead><tr>${p.isBundle ? '' : `<th>${t('Variant')}</th>`}<th>SKU</th><th>${t('Barcode')}</th><th>${t('Price')}</th><th>${t('Cost')}${p.isBundle ? ' (auto)' : ''}</th>${phys ? `<th>${t('Reorder at')}</th>` : ''}<th></th></tr></thead><tbody>${p.variants.map((v, i) => `<tr>${p.isBundle ? '' : `<td><input data-k="attrs" data-i="${i}" value="${esc(v.attrs)}" placeholder="e.g. Red / M" ${ro} style="width:130px"></td>`}<td><input data-k="sku" data-i="${i}" value="${esc(v.sku)}" placeholder="auto" ${ro} style="width:110px"></td><td><input data-k="barcode" data-i="${i}" value="${esc(v.barcode)}" ${ro} style="width:110px"></td><td><input data-k="price" data-i="${i}" type="number" min="0" step="0.01" value="${v.price}" ${ro} style="width:100px"></td><td><input data-k="cost" data-i="${i}" type="number" min="0" step="0.01" value="${p.isBundle ? bundleCost() : v.cost}" ${p.isBundle || !adm ? 'disabled' : ''} style="width:100px"></td>${phys ? `<td><input data-k="reorder" data-i="${i}" type="number" min="0" step="1" value="${v.reorder}" ${ro} style="width:70px"></td>` : ''}<td><button type="button" class="btn sm" data-bc="${i}" title="${esc(t('Print barcode stickers'))}">🏷</button> ${adm && p.variants.length > 1 && !p.isBundle ? `<button class="link" data-rm="${i}">✕</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
+    m.q('#vars').innerHTML = `<div class="tw"><table><thead><tr>${p.isBundle ? '' : `<th>${t('Variant')}</th>`}<th>SKU</th><th>${t('Barcode')}</th><th>${t('Price')}</th><th>${t('Cost')}${p.isBundle ? ' (auto)' : ''}</th>${phys ? `<th>${t('Reorder at')}</th>` : ''}<th></th></tr></thead><tbody>${p.variants.map((v, i) => `<tr>${p.isBundle ? '' : `<td><input data-k="attrs" data-i="${i}" value="${esc(v.attrs)}" placeholder="e.g. Red / M" ${ro} style="width:130px"></td>`}<td><input data-k="sku" data-i="${i}" value="${esc(v.sku)}" placeholder="auto" ${ro} style="width:110px"></td><td><input data-k="barcode" data-i="${i}" value="${esc(v.barcode)}" ${ro} style="width:110px"></td><td><input data-k="price" data-i="${i}" type="number" min="0" step="0.01" value="${v.price}" ${ro} style="width:100px"></td><td><input data-k="cost" data-i="${i}" type="number" min="0" step="0.01" value="${p.isBundle ? bundleCost() : v.cost}" ${p.isBundle || !adm ? 'disabled' : ''} style="width:100px"></td>${phys ? `<td><input data-k="reorder" data-i="${i}" type="number" min="0" step="1" value="${v.reorder}" ${ro} style="width:70px"></td>` : ''}<td>${adm && p.variants.length > 1 && !p.isBundle ? `<button class="link" data-rm="${i}">✕</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
     ${phys && ex ? `<div class="hint">${t('Stock is changed from the Stock page (Stock In / Adjust). Cost updates automatically when you receive stock.')}</div>` : ''}`;
     $$('#vars [data-k]', m.el).forEach(i => i.onchange = () => { const v = p.variants[+i.dataset.i], k = i.dataset.k; v[k] = ['price', 'cost'].includes(k) ? Math.max(0, num(i.value)) : k === 'reorder' ? Math.max(0, Math.floor(num(i.value))) : i.value.trim(); });
-    $$('#vars [data-bc]', m.el).forEach(b => b.onclick = () => {
-      const v = p.variants[+b.dataset.bc];
-      const q = prompt(t('How many barcode stickers to print?'), '1');
-      if (q !== null) printBarcodeStickers(p, v, num(q));
-    });
     $$('#vars [data-rm]', m.el).forEach(b => b.onclick = () => { p.variants.splice(+b.dataset.rm, 1); drawVars(); });
   }
   const bundleCost = () => r2(p.bundle.reduce((a, b) => a + ((VX[b.variantId] || { v: { cost: 0 } }).v.cost || 0) * b.qty, 0));
@@ -98,74 +93,7 @@ function productForm(id) {
   };
 }
 
-// ====== Stock ======
-PAGES.stock = {
-  title: 'Stock',
-  render() {
-    const u = UI.stock || (UI.stock = { tab: 'levels', loc: '', low: false, q: '', mq: '', mt: '' });
-    const adm = isAdmin();
-    const tabs = [['levels', 'Stock levels']].concat(adm ? [['in', 'Stock in (GRN)'], ['moves', 'Movements'], ['suppliers', 'Suppliers'], ['locations', 'Locations']] : []);
-    if (!tabs.find(x => x[0] === u.tab)) u.tab = 'levels';
-    return `<div class="chips" style="margin-bottom:14px">${tabs.map(([k, l]) => `<button class="chip ${u.tab === k ? 'on' : ''}" data-tab="${k}">${t(l)}</button>`).join('')}</div>${this['tab_' + u.tab](u, adm)}`;
-  },
-  tab_levels(u, adm) {
-    const q = u.q.trim().toLowerCase(), rows = [];
-    for (const p of S.products) {
-      if (!p.active || p.kind !== 'physical') continue;
-      for (const v of p.variants) {
-        if (q && !`${p.name} ${v.attrs} ${v.sku} ${v.barcode}`.toLowerCase().includes(q)) continue;
-        const tt = p.isBundle ? availTotal(v.id) : stockTotal(v.id), low = !p.isBundle && v.reorder > 0 && tt <= v.reorder;
-        if (u.low && !low) continue;
-        rows.push({ p, v, tt, low });
-      }
-    }
-    rows.sort((a, b) => a.p.name.localeCompare(b.p.name) || a.v.attrs.localeCompare(b.v.attrs));
-    const val = rows.filter(r => !r.p.isBundle).reduce((a, r) => a + r.tt * r.v.cost, 0), retail = rows.filter(r => !r.p.isBundle).reduce((a, r) => a + r.tt * r.v.price, 0);
-    const cols = u.loc ? S.locations.filter(l => l.id === +u.loc) : S.locations;
-    const lowCount = rows.filter(r => r.low).length;
-    return `${pageBar(`<input id="s-q" placeholder="${esc(t('Search item, SKU, barcode...'))}" value="${esc(u.q)}" style="min-width:240px"><select id="s-loc"><option value="">${t('All locations')}</option>${locOpts(u.loc)}</select><label class="chk"><input type="checkbox" id="s-low" ${u.low ? 'checked' : ''}> ${t('Low stock only')}</label><span class="sp"></span>${adm && lowCount ? `<button class="btn" id="s-po">${t('Order low stock (PO)')}</button>` : ''}${adm ? `<button class="btn pri" id="s-in">+ ${t('Stock in (receive goods)')}</button>` : ''}`)}
-    <div class="tw">${rows.length ? `<table><thead><tr><th>${t('Item')}</th><th>SKU</th>${cols.map(l => `<th class="num">${esc(l.name)}</th>`).join('')}<th class="num">${t('Total')}</th><th class="num">${t('Reorder at')}</th>${adm ? `<th class="num">${t('Value (cost)')}</th><th></th>` : ''}</tr></thead><tbody>
-    ${rows.map(r => `<tr><td>${esc(r.p.name)} <span class="muted">${esc(r.v.attrs)}</span> ${r.p.isBundle ? '<span class="tag">bundle</span>' : ''}</td><td class="muted small">${esc(r.v.sku)}</td>${cols.map(l => `<td class="num">${r.p.isBundle ? availableAt(r.v.id, l.id) : stockAt(r.v.id, l.id)}</td>`).join('')}<td class="num"><span class="badge ${r.tt <= 0 ? 'b-bad' : r.low ? 'b-warn' : 'b-ok'}">${r.tt}</span></td><td class="num">${r.p.isBundle ? '-' : r.v.reorder || '-'}</td>${adm ? `<td class="num">${r.p.isBundle ? '-' : money(r.tt * r.v.cost)}</td><td class="num">${r.p.isBundle ? '' : `<button class="link" data-adj="${r.v.id}">${t('Adjust')}</button> · <button class="link" data-tr="${r.v.id}">${t('Transfer')}</button>`}</td>` : ''}</tr>`).join('')}</tbody></table>` : empty('Nothing to show.')}</div>
-    ${adm ? `<div class="sp14 muted">${t('Stock value')}: ${t('cost')} <b>${money(val)}</b> · ${t('retail')} <b>${money(retail)}</b></div>` : ''}`;
-  },
-  tab_in() {
-    const list = S.purchases.slice().sort((a, b) => b.id - a.id).slice(0, 200);
-    const sup = id => (S.suppliers.find(s => s.id === id) || {}).name || '-';
-    return `${pageBar(`<button class="btn pri" id="s-in">+ ${t('Stock in (receive goods)')}</button>`)}
-    <div class="tw">${list.length ? `<table><thead><tr><th>GRN</th><th>${t('Date')}</th><th>${t('Supplier')}</th><th>${t('Location')}</th><th class="num">${t('Items')}</th><th class="num">${t('Total cost')}</th><th>${t('Note')}</th></tr></thead><tbody>${list.map(g => `<tr class="click" data-grn="${g.id}"><td><b>${esc(g.no)}</b></td><td>${esc(g.date)}</td><td>${esc(sup(g.supplierId))}</td><td>${esc((LX[g.locId] || {}).name || '')}</td><td class="num">${g.lines.reduce((a, l) => a + l.qty, 0)}</td><td class="num">${money(g.total)}</td><td>${esc(g.note)}</td></tr>`).join('')}</tbody></table>` : empty('No stock received yet.')}</div>`;
-  },
-  tab_moves(u) {
-    const q = u.mq.trim().toLowerCase();
-    const rows = S.moves.slice().reverse().filter(m => (!u.mt || m.type === u.mt) && (!q || `${vName(m.variantId)} ${(VX[m.variantId] || { v: {} }).v.sku} ${m.ref} ${m.note}`.toLowerCase().includes(q))).slice(0, 300);
-    return `${pageBar(`<input id="m-q" placeholder="${esc(t('Search...'))}" value="${esc(u.mq)}"><select id="m-t"><option value="">${t('All types')}</option>${['in', 'sale', 'return', 'cancel', 'edit', 'adjust', 'transfer'].map(x => `<option ${u.mt === x ? 'selected' : ''}>${x}</option>`).join('')}</select><span class="muted small">${t('Showing the latest 300 of the last 800 movements')}</span>`)}
-    <div class="tw"><table><thead><tr><th>${t('Time')}</th><th>${t('Type')}</th><th>${t('Item')}</th><th>${t('Location')}</th><th class="num">${t('Qty')}</th><th>${t('Reference')}</th><th>${t('Note')}</th><th>${t('By')}</th></tr></thead><tbody>${rows.map(m => `<tr><td>${esc(m.at)}</td><td><span class="badge">${esc(m.type)}</span></td><td>${esc(vName(m.variantId))}</td><td>${esc((LX[m.locId] || {}).name || '')}</td><td class="num"><b class="${m.qty < 0 ? 'err-t' : ''}">${m.qty > 0 ? '+' : ''}${m.qty}</b></td><td>${esc(m.ref)}</td><td>${esc(m.note)}</td><td>${esc(m.by)}</td></tr>`).join('')}</tbody></table></div>`;
-  },
-  tab_suppliers() {
-    return `${pageBar(`<button class="btn pri" id="sup-new">+ ${t('New supplier')}</button>`)}<div class="tw">${S.suppliers.length ? `<table><thead><tr><th>${t('Name')}</th><th>${t('Phone')}</th><th>${t('Address')}</th><th>${t('Notes')}</th></tr></thead><tbody>${S.suppliers.map(s => `<tr class="click" data-sup="${s.id}"><td><b>${esc(s.name)}</b></td><td>${esc(s.phone)}</td><td>${esc(s.address)}</td><td>${esc(s.notes)}</td></tr>`).join('')}</tbody></table>` : empty('No suppliers yet.')}</div>`;
-  },
-  tab_locations() {
-    return `${pageBar(`<button class="btn pri" id="loc-new">+ ${t('New location')}</button>`)}<div class="tw"><table><thead><tr><th>${t('Name')}</th><th>${t('Type')}</th><th class="num">${t('Units in stock')}</th></tr></thead><tbody>${S.locations.map(l => `<tr class="click" data-loc="${l.id}"><td><b>${esc(l.name)}</b></td><td>${l.type === 'shop' ? t('Shop') : t('Warehouse')}</td><td class="num">${Object.entries(S.stock).filter(([k]) => k.endsWith(':' + l.id)).reduce((a, [, v]) => a + v, 0)}</td></tr>`).join('')}</tbody></table></div>`;
-  },
-  mount(el) {
-    const u = UI.stock;
-    $$('[data-tab]', el).forEach(b => b.onclick = () => { u.tab = b.dataset.tab; render(); });
-    const keep = (id, fn) => { const i = $(id); if (!i) return; i.oninput = () => { fn(i.value); const p = i.selectionStart; render(); const n = $(id); n.focus(); n.setSelectionRange(p, p); }; };
-    keep('#s-q', v => u.q = v); keep('#m-q', v => u.mq = v);
-    const sl = $('#s-loc'); if (sl) sl.onchange = e => { u.loc = e.target.value; render(); };
-    const lw = $('#s-low'); if (lw) lw.onchange = e => { u.low = e.target.checked; render(); };
-    const mt = $('#m-t'); if (mt) mt.onchange = e => { u.mt = e.target.value; render(); };
-    const spo = $('#s-po'); if (spo) spo.onclick = () => poFormLowStock();
-    const si = $('#s-in'); if (si) si.onclick = () => stockInDlg();
-    $$('[data-adj]', el).forEach(b => b.onclick = () => adjustDlg(+b.dataset.adj));
-    $$('[data-tr]', el).forEach(b => b.onclick = () => transferDlg(+b.dataset.tr));
-    $$('[data-grn]', el).forEach(r => r.onclick = () => grnDlg(+r.dataset.grn));
-    const sn = $('#sup-new'); if (sn) sn.onclick = () => supplierDlg();
-    $$('[data-sup]', el).forEach(r => r.onclick = () => supplierDlg(+r.dataset.sup));
-    const ln = $('#loc-new'); if (ln) ln.onclick = () => locationDlg();
-    $$('[data-loc]', el).forEach(r => r.onclick = () => locationDlg(+r.dataset.loc));
-  }
-};
-
+// ====== Stock page lives in stock.js ======
 function adjustDlg(vid) {
   const m = modal({
     title: t('Adjust stock') + ' - ' + esc(vName(vid)),
@@ -188,13 +116,6 @@ function transferDlg(vid) {
   const cur = () => { m.q('#cur').textContent = t('Available at source') + ': ' + stockAt(vid, +m.q('[name=f]').value); };
   m.q('[name=f]').onchange = cur; cur();
   m.q('[data-ok]').onclick = async () => { try { await api('POST', '/api/stock/transfer', { variantId: vid, from: +m.q('[name=f]').value, to: +m.q('[name=to]').value, qty: Math.floor(num(m.q('[name=q]').value)), note: m.q('[name=n]').value }); m.close(); await reload(); toast(t('Stock transferred')); } catch (e) { m.q('#terr').textContent = e.message; } };
-}
-function supplierDlg(id) {
-  const s = id ? S.suppliers.find(x => x.id === id) : { id: 0, name: '', phone: '', address: '', notes: '' };
-  const m = modal({ title: id ? esc(s.name) : t('New supplier'), body: `${fld('Name', `<input name="name" value="${esc(s.name)}">`)}${fld('Phone', `<input name="phone" value="${esc(s.phone)}">`)}${fld('Address', `<input name="address" value="${esc(s.address)}">`)}${fld('Notes', `<textarea name="notes" rows="2">${esc(s.notes)}</textarea>`)}<div class="err-t" id="e"></div>`, foot: `${id ? `<button class="btn bad" data-del style="margin-right:auto">${t('Delete')}</button>` : ''}<button class="btn" data-c>${t('Cancel')}</button><button class="btn pri" data-ok>${t('Save')}</button>` });
-  m.q('[data-c]').onclick = m.close;
-  m.q('[data-ok]').onclick = async () => { try { await api('POST', '/api/suppliers', Object.assign({ id: s.id }, fv(m.el))); m.close(); await reload(); toast(t('Saved')); } catch (e) { m.q('#e').textContent = e.message; } };
-  const d = m.q('[data-del]'); if (d) d.onclick = async () => { if (await confirmBox(t('Delete this supplier?'))) { await api('POST', '/api/suppliers', { id: s.id, delete: true }); m.close(); await reload(); } };
 }
 function locationDlg(id) {
   const l = id ? LX[id] : { id: 0, name: '', type: 'warehouse' };

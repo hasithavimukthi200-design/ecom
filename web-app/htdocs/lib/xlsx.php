@@ -80,40 +80,45 @@ function buildXlsx(array $sheets): string {
         $wb .= '<sheet name="' . xlsxXmlEsc($names[$i]) . "\" sheetId=\"{$idx}\" r:id=\"rId{$idx}\"/>";
         $rel .= "<Relationship Id=\"rId{$idx}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet{$idx}.xml\"/>";
     }
-    $styleRelIdx = count($sheets) + 1;
     $wb .= '</sheets></workbook>';
-    $rel .= "<Relationship Id=\"rId{$styleRelIdx}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/></Relationships>";
+    $rel .= '<Relationship Id="rId' . (count($sheets) + 1) . '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>';
 
     $zip->addFromString('xl/workbook.xml', $wb);
     $zip->addFromString('xl/_rels/workbook.xml.rels', $rel);
-    $zip->addFromString('xl/styles.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF3B5BDB"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>');
+
+    $styles = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><color theme="1"/><name val="Calibri"/><family val="2"/></font><font><b/><sz val="11"/><color theme="1"/><name val="Calibri"/><family val="2"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF1F3F5"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/></cellXfs></styleSheet>';
+    $zip->addFromString('xl/styles.xml', $styles);
 
     foreach ($sheets as $i => $sh) {
-        $xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols><col min="1" max="30" width="18" customWidth="1"/></cols><sheetData>';
-        foreach ($sh['rows'] as $r => $row) {
-            $rNum = $r + 1;
-            $xml .= "<row r=\"{$rNum}\">";
-            $style = ($r === 0) ? ' s="1"' : '';
-            foreach (array_values($row) as $c => $v) {
-                $ref = xlsxColName($c) . $rNum;
-                if ($v === null) {
-                    $xml .= "<c r=\"{$ref}\"{$style}/>";
-                } elseif (is_int($v)) {
-                    $xml .= "<c r=\"{$ref}\"{$style}><v>{$v}</v></c>";
-                } elseif (is_float($v)) {
-                    $xml .= "<c r=\"{$ref}\"{$style}><v>" . xlsxTrimFloat($v) . '</v></c>';
-                } elseif (is_bool($v)) {
-                    $b = $v ? 1 : 0;
-                    $xml .= "<c r=\"{$ref}\"{$style} t=\"b\"><v>{$b}</v></c>";
+        $idx = $i + 1;
+        $rows = (array)($sh['rows'] ?? []);
+        $out = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>';
+        foreach ($rows as $ri => $r) {
+            $rowNum = $ri + 1;
+            $out .= "<row r=\"{$rowNum}\">";
+            foreach ((array)$r as $ci => $val) {
+                $col = xlsxColName($ci) . $rowNum;
+                $sAttr = ($ri === 0) ? ' s="1"' : '';
+                if ($val === null) {
+                    continue;
+                }
+                if (is_bool($val)) {
+                    $b = $val ? '1' : '0';
+                    $out .= "<c r=\"{$col}\" t=\"b\"{$sAttr}><v>{$b}</v></c>";
+                } elseif (is_int($val)) {
+                    $out .= "<c r=\"{$col}\"{$sAttr}><v>{$val}</v></c>";
+                } elseif (is_float($val)) {
+                    $f = xlsxTrimFloat($val);
+                    $out .= "<c r=\"{$col}\"{$sAttr}><v>{$f}</v></c>";
                 } else {
-                    $xml .= "<c r=\"{$ref}\"{$style} t=\"inlineStr\"><is><t xml:space=\"preserve\">" . xlsxXmlEsc((string)$v) . '</t></is></c>';
+                    $str = xlsxXmlEsc((string)$val);
+                    $out .= "<c r=\"{$col}\" t=\"inlineStr\"{$sAttr}><is><t>{$str}</t></is></c>";
                 }
             }
-            $xml .= '</row>';
+            $out .= '</row>';
         }
-        $xml .= '</sheetData></worksheet>';
-        $idx = $i + 1;
-        $zip->addFromString("xl/worksheets/sheet{$idx}.xml", $xml);
+        $out .= '</sheetData></worksheet>';
+        $zip->addFromString("xl/worksheets/sheet{$idx}.xml", $out);
     }
 
     $zip->close();
@@ -175,17 +180,13 @@ function buildWorkbookBytes(array $d): string {
     foreach ($d['couriers'] ?? [] as $c) {
         $cour[(int)$c['id']] = (string)$c['name'];
     }
-    $ord = [['Order No', 'Invoice No', 'Invoice Date', 'Due Date', 'Date', 'Channel', 'Channel ref', 'Customer', 'Phone', 'City', 'Status', 'Payment', 'Subtotal', 'Discounts', 'VAT', 'Shipping', 'Total', 'Paid', 'Balance', 'COD', 'COD status', 'Courier', 'Waybill', 'Courier fee', 'Commission']];
+    $ord = [['Order No', 'Date', 'Channel', 'Channel ref', 'Customer', 'Phone', 'City', 'Status', 'Payment', 'Subtotal', 'Discounts', 'VAT', 'Shipping', 'Total', 'Paid', 'Balance', 'COD', 'COD status', 'Courier', 'Waybill', 'Courier fee', 'Commission']];
     $lines = [['Order No', 'Date', 'SKU', 'Item', 'Variant', 'Qty', 'Price', 'Line discount', 'Unit cost', 'Warranty (months)']];
-    $inv = [['Invoice No', 'Invoice Date', 'Due Date', 'Order No', 'Customer', 'Phone', 'Subtotal', 'Discounts', 'VAT', 'Shipping', 'Total', 'Paid', 'Balance', 'Status']];
     foreach ($d['orders'] ?? [] as $o) {
         $disc = (float)($o['codeDisc'] ?? 0) + (float)($o['manualDisc'] ?? 0) + (float)($o['pointsValue'] ?? 0);
         $bal = lseRound2((float)($o['total'] ?? 0) - (float)($o['returnedValue'] ?? 0) - (float)($o['paid'] ?? 0));
-        $invNo = (string)($o['invoiceNo'] ?? '');
-        $invDate = (string)($o['invoiceDate'] ?? '');
-        $dueDate = (string)($o['dueDate'] ?? '');
         $ord[] = [
-            (string)$o['no'], $invNo, $invDate, $dueDate, (string)$o['date'], (string)$o['channel'], (string)($o['channelRef'] ?? ''),
+            (string)$o['no'], (string)$o['date'], (string)$o['channel'], (string)($o['channelRef'] ?? ''),
             (string)$o['cName'], (string)($o['cPhone'] ?? ''), (string)($o['cCity'] ?? ''),
             (string)$o['status'], (string)$o['payMethod'], (float)($o['subtotal'] ?? 0),
             $disc, (float)($o['vat'] ?? 0), (float)($o['shipping'] ?? 0), (float)($o['total'] ?? 0),
@@ -193,9 +194,6 @@ function buildWorkbookBytes(array $d): string {
             $cour[(int)($o['courierId'] ?? 0)] ?? '', (string)($o['waybill'] ?? ''),
             (float)($o['courierFee'] ?? 0), (float)($o['commission'] ?? 0),
         ];
-        if ($invNo !== '') {
-            $inv[] = [$invNo, $invDate, $dueDate, (string)$o['no'], (string)$o['cName'], (string)($o['cPhone'] ?? ''), (float)($o['subtotal'] ?? 0), $disc, (float)($o['vat'] ?? 0), (float)($o['shipping'] ?? 0), (float)($o['total'] ?? 0), (float)($o['paid'] ?? 0), $bal, (string)$o['status']];
-        }
         foreach ($o['lines'] ?? [] as $l) {
             $lines[] = [
                 (string)$o['no'], (string)$o['date'], (string)($l['sku'] ?? ''), (string)($l['name'] ?? ''),
@@ -214,9 +212,16 @@ function buildWorkbookBytes(array $d): string {
         ];
     }
 
-    $sup = [['Name', 'Phone', 'Address', 'Notes']];
+    $sup = [['Code', 'Name', 'Contact', 'Phone', 'Email', 'Address', 'VAT no', 'Credit days', 'Bank', 'Opening balance', 'Inactive', 'Notes']];
+    $supN = [];
     foreach ($d['suppliers'] ?? [] as $c) {
-        $sup[] = [(string)$c['name'], (string)($c['phone'] ?? ''), (string)($c['address'] ?? ''), (string)($c['notes'] ?? '')];
+        $supN[(int)$c['id']] = (string)$c['name'];
+        $sup[] = [
+            (string)($c['code'] ?? ''), (string)$c['name'], (string)($c['contact'] ?? ''),
+            (string)($c['phone'] ?? ''), (string)($c['email'] ?? ''), (string)($c['address'] ?? ''),
+            (string)($c['vatNo'] ?? ''), (int)($c['termsDays'] ?? 0), (string)($c['bank'] ?? ''),
+            (float)($c['opening'] ?? 0), !empty($c['inactive']), (string)($c['notes'] ?? ''),
+        ];
     }
 
     $cs = [['Name', 'Kind', 'Phone', 'Fee / parcel', 'COD %', 'Active']];
@@ -242,11 +247,6 @@ function buildWorkbookBytes(array $d): string {
         $ad[] = [(string)$a['date'], (string)$a['channel'], (string)($a['campaign'] ?? ''), (float)($a['amount'] ?? 0), (string)($a['note'] ?? '')];
     }
 
-    $ex = [['Date', 'Category', 'Description', 'Amount', 'Method', 'Note', 'By']];
-    foreach ($d['expenses'] ?? [] as $e) {
-        $ex[] = [(string)$e['date'], (string)($e['category'] ?? 'Other'), (string)$e['title'], (float)($e['amount'] ?? 0), (string)($e['method'] ?? 'cash'), (string)($e['note'] ?? ''), (string)($e['by'] ?? '')];
-    }
-
     $dc = [['Code', 'Type', 'Value', 'Min order', 'Max uses', 'Used', 'Expiry', 'Active']];
     foreach ($d['codes'] ?? [] as $c) {
         $dc[] = [(string)$c['code'], (string)$c['type'], (float)($c['value'] ?? 0), (float)($c['minTotal'] ?? 0), (int)($c['maxUses'] ?? 0), (int)($c['used'] ?? 0), (string)($c['expiry'] ?? ''), !empty($c['active'])];
@@ -264,30 +264,62 @@ function buildWorkbookBytes(array $d): string {
         $mv[] = [(string)$m['at'], (string)$m['type'], $sku, $name, $locName[(int)($m['locId'] ?? 0)] ?? '', (int)($m['qty'] ?? 0), (string)($m['ref'] ?? ''), (string)($m['note'] ?? ''), (string)($m['by'] ?? '')];
     }
 
-    $supN = [];
-    foreach ($d['suppliers'] ?? [] as $c) {
-        $supN[(int)$c['id']] = (string)$c['name'];
-    }
-    $poRows = [['PO No', 'Date', 'Expected', 'Supplier', 'Location', 'Status', 'Subtotal', 'Discount', 'Shipping', 'Total', 'Notes']];
-    foreach ($d['purchaseOrders'] ?? [] as $po) {
-        $poRows[] = [(string)$po['no'], (string)$po['date'], (string)($po['expected'] ?? ''), $supN[(int)($po['supplierId'] ?? 0)] ?? '', $locName[(int)($po['locId'] ?? 0)] ?? '', (string)$po['status'], (float)($po['subtotal'] ?? 0), (float)($po['discount'] ?? 0), (float)($po['shipping'] ?? 0), (float)($po['total'] ?? 0), (string)($po['notes'] ?? '')];
-    }
-    $pu = [['GRN No', 'Date', 'PO No', 'Supplier Inv', 'Supplier', 'Location', 'Total', 'Paid', 'Balance', 'Note']];
-    foreach ($d['purchases'] ?? [] as $p) {
-        $tot = (float)($p['total'] ?? 0);
-        $paid = (float)($p['paid'] ?? 0);
-        $pu[] = [(string)$p['no'], (string)$p['date'], (string)($p['poNo'] ?? ''), (string)($p['supplierInv'] ?? ''), $supN[(int)($p['supplierId'] ?? 0)] ?? '', $locName[(int)($p['locId'] ?? 0)] ?? '', $tot, $paid, lseRound2($tot - $paid), (string)($p['note'] ?? '')];
+    $poNo = [];
+    foreach ($d['pos'] ?? [] as $p) {
+        $poNo[(int)$p['id']] = (string)$p['no'];
     }
 
-    $qoRows = [['Quotation No', 'Date', 'Valid Until', 'Customer', 'Phone', 'Channel', 'Status', 'Order No', 'Subtotal', 'Discounts', 'VAT', 'Shipping', 'Total', 'Notes']];
-    foreach ($d['quotations'] ?? [] as $q) {
-        $qoRows[] = [(string)$q['no'], (string)$q['date'], (string)($q['validUntil'] ?? ''), (string)$q['cName'], (string)($q['cPhone'] ?? ''), (string)$q['channel'], (string)$q['status'], (string)($q['orderNo'] ?? ''), (float)($q['subtotal'] ?? 0), (float)($q['codeDisc'] ?? 0) + (float)($q['manualDisc'] ?? 0), (float)($q['vat'] ?? 0), (float)($q['shipping'] ?? 0), (float)($q['total'] ?? 0), (string)($q['notes'] ?? '')];
+    $pu = [['GRN No', 'Date', 'Supplier', 'Location', 'PO', 'Supplier invoice', 'Due date', 'Total', 'Voided', 'Note']];
+    foreach ($d['purchases'] ?? [] as $p) {
+        $pu[] = [
+            (string)$p['no'], (string)$p['date'], $supN[(int)($p['supplierId'] ?? 0)] ?? '',
+            $locName[(int)($p['locId'] ?? 0)] ?? '', $poNo[(int)($p['poId'] ?? 0)] ?? '',
+            (string)($p['invNo'] ?? ''), (string)($p['dueDate'] ?? ''), (float)($p['total'] ?? 0),
+            !empty($p['voided']), (string)($p['note'] ?? ''),
+        ];
+    }
+
+    $poRows = [['PO No', 'Date', 'Supplier', 'Deliver to', 'Expected', 'Status', 'Item', 'Qty', 'Received', 'Unit cost']];
+    foreach ($d['pos'] ?? [] as $p) {
+        foreach ($p['lines'] ?? [] as $l) {
+            $vid = (int)($l['variantId'] ?? 0);
+            $nm = isset($vidx[$vid]) ? ($vidx[$vid][0]['name'] . ' ' . ($vidx[$vid][1]['attrs'] ?? '')) : '';
+            $poRows[] = [
+                (string)$p['no'], (string)$p['date'], $supN[(int)($p['supplierId'] ?? 0)] ?? '',
+                $locName[(int)($p['locId'] ?? 0)] ?? '', (string)($p['expected'] ?? ''),
+                (string)$p['status'], $nm, (int)($l['qty'] ?? 0), (int)($l['received'] ?? 0), (float)($l['cost'] ?? 0),
+            ];
+        }
+    }
+
+    $sp = [['No', 'Date', 'Supplier', 'Amount', 'Method', 'Reference', 'Note']];
+    foreach ($d['supPays'] ?? [] as $p) {
+        $sp[] = [
+            (string)$p['no'], (string)$p['date'], $supN[(int)($p['supplierId'] ?? 0)] ?? '',
+            (float)($p['amount'] ?? 0), (string)($p['method'] ?? 'cash'), (string)($p['ref'] ?? ''),
+            (string)($p['note'] ?? ''),
+        ];
+    }
+
+    $pr = [['No', 'Date', 'Supplier', 'Location', 'Total', 'Note']];
+    foreach ($d['pReturns'] ?? [] as $p) {
+        $pr[] = [
+            (string)$p['no'], (string)$p['date'], $supN[(int)($p['supplierId'] ?? 0)] ?? '',
+            $locName[(int)($p['locId'] ?? 0)] ?? '', (float)($p['total'] ?? 0), (string)($p['note'] ?? ''),
+        ];
+    }
+
+    $ex = [['No', 'Date', 'Category', 'Amount', 'Paid from', 'Payee', 'Reference', 'Note']];
+    foreach ($d['expenses'] ?? [] as $e) {
+        $ex[] = [
+            (string)$e['no'], (string)$e['date'], (string)($e['category'] ?? 'Other'),
+            (float)($e['amount'] ?? 0), (string)($e['method'] ?? 'cash'), (string)($e['payee'] ?? ''),
+            (string)($e['ref'] ?? ''), (string)($e['note'] ?? ''),
+        ];
     }
 
     return buildXlsx([
         ['name' => 'Orders', 'rows' => $ord],
-        ['name' => 'Invoices', 'rows' => $inv],
-        ['name' => 'Quotations', 'rows' => $qoRows],
         ['name' => 'Order Lines', 'rows' => $lines],
         ['name' => 'Products', 'rows' => $prod],
         ['name' => 'Stock', 'rows' => $stock],
@@ -296,11 +328,13 @@ function buildWorkbookBytes(array $d): string {
         ['name' => 'COD Remittances', 'rows' => $rm],
         ['name' => 'Returns', 'rows' => $rt],
         ['name' => 'Ad Spend', 'rows' => $ad],
-        ['name' => 'Expenses', 'rows' => $ex],
         ['name' => 'Discount Codes', 'rows' => $dc],
         ['name' => 'Suppliers', 'rows' => $sup],
         ['name' => 'Purchase Orders', 'rows' => $poRows],
         ['name' => 'Stock In (GRN)', 'rows' => $pu],
+        ['name' => 'Supplier Payments', 'rows' => $sp],
+        ['name' => 'Purchase Returns', 'rows' => $pr],
+        ['name' => 'Expenses', 'rows' => $ex],
         ['name' => 'Stock Movements', 'rows' => $mv],
     ]);
 }

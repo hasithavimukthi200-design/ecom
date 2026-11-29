@@ -62,6 +62,29 @@ function lseValidMethod(string $m): string {
     return in_array($m, ['cash', 'card', 'bank', 'online', 'cod', 'credit'], true) ? $m : 'cash';
 }
 
+function addDaysISO(string $iso, int $n): string {
+    $ts = strtotime($iso);
+    if ($ts === false) {
+        return $iso;
+    }
+    return date('Y-m-d', strtotime("+$n days", $ts));
+}
+
+function lseCanDo(string $role, string $perm): bool {
+    switch ($perm) {
+        case '':
+            return true;
+        case 'admin':
+            return $role === 'admin';
+        case 'stock':
+        case 'buy':
+            return $role === 'admin' || $role === 'warehouse';
+        case 'money':
+            return $role === 'admin' || $role === 'accounts';
+    }
+    return false;
+}
+
 function defaultSettings(): array {
     return [
         'businessName' => 'My Online Store',
@@ -84,11 +107,9 @@ function defaultSettings(): array {
         'loyaltyEarnPer' => 0.0,
         'loyaltyValue' => 1.0,
         'orderPrefix' => 'ORD-',
-        'poPrefix' => 'PO-',
-        'grnPrefix' => 'GRN-',
-        'invPrefix' => 'INV-',
-        'quoPrefix' => 'QUO-',
-        'creditDays' => 14,
+        'expenseCats' => ['Rent', 'Salaries', 'Utilities', 'Packaging', 'Transport', 'Software / Internet', 'Repairs', 'Taxes & fees', 'Other'],
+        'openingCash' => 0.0,
+        'openingBank' => 0.0,
         'channels' => [
             ['key' => 'website', 'name' => 'Website', 'commission' => 0.0, 'fixedFee' => 0.0],
             ['key' => 'facebook', 'name' => 'Facebook', 'commission' => 0.0, 'fixedFee' => 0.0],
@@ -99,13 +120,9 @@ function defaultSettings(): array {
             ['key' => 'other', 'name' => 'Other', 'commission' => 0.0, 'fixedFee' => 0.0],
         ],
         'waConfirm' => 'Hello {name}, your order {order} is confirmed. Total: {total}. Thank you for shopping with {business}!',
-        'waPacked' => 'Hello {name}, your order {order} is packed and ready for dispatch from {business}.',
         'waShipped' => 'Hello {name}, your order {order} has been shipped via {courier}. Tracking/Waybill: {waybill}. {cod}',
-        'waDelivered' => 'Hello {name}, your order {order} has been delivered. Thank you for shopping with {business}!',
         'waConfirmSi' => 'ආයුබෝවන් {name}, ඔබගේ ඇණවුම {order} තහවුරු කළා. මුළු මුදල {total}. {business} වෙතින් ගත්තාට ස්තූතියි!',
-        'waPackedSi' => 'ආයුබෝවන් {name}, ඔබගේ ඇණවුම {order} ඇසුරුම් කර යැවීමට සූදානම්. ({business})',
         'waShippedSi' => 'ආයුබෝවන් {name}, ඔබගේ ඇණවුම {order} {courier} මගින් යවා ඇත. Waybill: {waybill}. {cod}',
-        'waDeliveredSi' => 'ආයුබෝවන් {name}, ඔබගේ ඇණවුම {order} සාර්ථකව බාර දී ඇත. {business} සමඟ රැඳී සිටියාට ස්තූතියි!',
     ];
 }
 
@@ -126,11 +143,14 @@ function defaultData(): array {
         'remits' => [],
         'ads' => [],
         'moves' => [],
-        'purchaseOrders' => [],
         'purchases' => [],
-        'quotations' => [],
-        'expenses' => [],
         'users' => [],
+        'pos' => [],
+        'supPays' => [],
+        'pReturns' => [],
+        'expenses' => [],
+        'takes' => [],
+        'audit' => [],
     ];
 }
 
@@ -139,13 +159,19 @@ function normalizeData(array $d): array {
     $d['version'] = (int)($d['version'] ?? 1);
     $d['settings'] = array_merge($def['settings'], is_array($d['settings'] ?? null) ? $d['settings'] : []);
     if (empty($d['settings']['orderPrefix'])) $d['settings']['orderPrefix'] = 'ORD-';
-    if (empty($d['settings']['poPrefix'])) $d['settings']['poPrefix'] = 'PO-';
-    if (empty($d['settings']['grnPrefix'])) $d['settings']['grnPrefix'] = 'GRN-';
-    if (empty($d['settings']['invPrefix'])) $d['settings']['invPrefix'] = 'INV-';
-    if (empty($d['settings']['quoPrefix'])) $d['settings']['quoPrefix'] = 'QUO-';
+    if (!isset($d['settings']['expenseCats']) || !is_array($d['settings']['expenseCats'])) {
+        $d['settings']['expenseCats'] = $def['settings']['expenseCats'];
+    }
     $d['seq'] = is_array($d['seq'] ?? null) ? $d['seq'] : [];
     $d['stock'] = is_array($d['stock'] ?? null) ? $d['stock'] : [];
-    foreach (['locations', 'products', 'customers', 'suppliers', 'couriers', 'codes', 'orders', 'returns', 'remits', 'ads', 'moves', 'purchaseOrders', 'purchases', 'quotations', 'expenses', 'users'] as $k) {
+
+    // Migration from old schema
+    if (empty($d['pos']) && !empty($d['purchaseOrders'])) {
+        $d['pos'] = $d['purchaseOrders'];
+    }
+    unset($d['purchaseOrders'], $d['quotations']);
+
+    foreach (['locations', 'products', 'customers', 'suppliers', 'couriers', 'codes', 'orders', 'returns', 'remits', 'ads', 'moves', 'purchases', 'users', 'pos', 'supPays', 'pReturns', 'expenses', 'takes', 'audit'] as $k) {
         $d[$k] = array_values(is_array($d[$k] ?? null) ? $d[$k] : []);
     }
     return $d;
@@ -307,7 +333,7 @@ function orderIdxByID(array $d, int $id): ?int {
 }
 
 function poIdxByID(array $d, int $id): ?int {
-    foreach ($d['purchaseOrders'] as $i => $po) {
+    foreach ($d['pos'] as $i => $po) {
         if ((int)$po['id'] === $id) {
             return $i;
         }
@@ -318,15 +344,6 @@ function poIdxByID(array $d, int $id): ?int {
 function purchaseIdxByID(array $d, int $id): ?int {
     foreach ($d['purchases'] as $i => $p) {
         if ((int)$p['id'] === $id) {
-            return $i;
-        }
-    }
-    return null;
-}
-
-function quotationIdxByID(array $d, int $id): ?int {
-    foreach ($d['quotations'] as $i => $q) {
-        if ((int)$q['id'] === $id) {
             return $i;
         }
     }
@@ -448,54 +465,53 @@ function computeOrder(array $d, array &$o): void {
         throw bad('Discounts are more than the order value');
     }
     $o['vat'] = 0.0;
-    $total = $net;
-    $vatRate = (float)($st['vatRate'] ?? 0);
-    if (!empty($st['vatEnabled']) && $vatRate > 0) {
+    if (!empty($st['vatEnabled']) && (float)($st['vatRate'] ?? 0) > 0) {
+        $rate = (float)$st['vatRate'] / 100.0;
         if (!empty($st['vatInclusive'])) {
-            $o['vat'] = lseRound2($net - $net / (1.0 + $vatRate / 100.0));
+            $o['vat'] = lseRound2($net - ($net / (1.0 + $rate)));
         } else {
-            $o['vat'] = lseRound2($net * $vatRate / 100.0);
-            $total = $net + $o['vat'];
+            $o['vat'] = lseRound2($net * $rate);
         }
     }
-    $o['total'] = lseRound2($total + (float)($o['shipping'] ?? 0));
-    $ch = channelOf($d, (string)$o['channel']);
-    $o['commission'] = lseRound2($o['total'] * (float)($ch['commission'] ?? 0) / 100.0 + (float)($ch['fixedFee'] ?? 0));
+    $o['shipping'] = lseRound2(max(0.0, (float)($o['shipping'] ?? 0)));
+    $tot = $net + (empty($st['vatInclusive']) ? $o['vat'] : 0.0) + $o['shipping'];
+    $o['total'] = lseRound2($tot);
+
+    $ch = channelOf($d, (string)($o['channel'] ?? ''));
+    $comm = lseRound2($o['total'] * ((float)($ch['commission'] ?? 0) / 100.0) + (float)($ch['fixedFee'] ?? 0));
+    $o['commission'] = $comm;
 }
 
 function deductOrder(array &$d, array $vidx, array $o, string $by): void {
-    $need = [];
+    if (!empty($o['cancelled'])) {
+        return;
+    }
+    $allowNeg = !empty($d['settings']['allowNegative']);
     foreach ($o['lines'] as $l) {
         foreach (componentsOf($d, $vidx, (int)$l['variantId'], (int)$l['qty']) as $c) {
-            $need[$c['v']] = ($need[$c['v']] ?? 0) + $c['qty'];
-        }
-    }
-    if (empty($d['settings']['allowNegative'])) {
-        foreach ($need as $v => $q) {
-            $have = stockAt($d, (int)$v, (int)$o['locId']);
-            if ($have < $q) {
-                [$pi, $vi] = $vidx[$v];
-                $p = $d['products'][$pi];
-                $vr = $p['variants'][$vi];
-                throw bad(sprintf('Not enough stock: %s %s (have %d at this location, need %d)', $p['name'], $vr['attrs'] ?? '', $have, $q));
+            $have = stockAt($d, $c['v'], (int)$o['locId']);
+            if (!$allowNeg && $have < $c['qty']) {
+                $p = $d['products'][$vidx[$c['v']][0]];
+                $vr = $p['variants'][$vidx[$c['v']][1]];
+                throw bad(sprintf('Not enough stock for %s %s (need %d, have %d)', $p['name'], $vr['attrs'] ?? '', $c['qty'], $have));
             }
         }
     }
-    foreach ($need as $v => $q) {
-        [$pi, $vi] = $vidx[$v];
-        $cost = (float)($d['products'][$pi]['variants'][$vi]['cost'] ?? 0);
-        addStock($d, (int)$v, (int)$o['locId'], -$q, 'sale', (string)$o['no'], '', $cost, $by);
+    foreach ($o['lines'] as $l) {
+        foreach (componentsOf($d, $vidx, (int)$l['variantId'], (int)$l['qty']) as $c) {
+            addStock($d, $c['v'], (int)$o['locId'], -$c['qty'], 'sale', (string)$o['no'], '', $c['cost'], $by);
+        }
     }
 }
 
 function restoreOrder(array &$d, array $vidx, array $o, string $typ, string $by): void {
-    $need = [];
+    $comps = [];
     foreach ($o['lines'] as $l) {
         foreach (componentsOf($d, $vidx, (int)$l['variantId'], (int)$l['qty']) as $c) {
-            $need[$c['v']] = ($need[$c['v']] ?? 0) + $c['qty'];
+            $comps[$c['v']] = ($comps[$c['v']] ?? 0) + $c['qty'];
         }
     }
-    foreach ($need as $v => $q) {
+    foreach ($comps as $v => $q) {
         [$pi, $vi] = $vidx[$v];
         $cost = (float)($d['products'][$pi]['variants'][$vi]['cost'] ?? 0);
         addStock($d, (int)$v, (int)$o['locId'], $q, $typ, (string)$o['no'], '', $cost, $by);
@@ -547,37 +563,28 @@ function runAtomic(array &$d, callable $fn) {
 }
 
 function buildAppState(array $d, array $u, Storage $storage): array {
-    $admin = (($u['role'] ?? '') === 'admin');
-    $safeUsers = [];
-    if ($admin) {
-        foreach ($d['users'] as $x) {
-            $safeUsers[] = [
-                'id' => (int)$x['id'],
-                'name' => $x['name'],
-                'login' => $x['login'],
-                'role' => $x['role'],
-                'active' => !empty($x['active']),
-                'lang' => $x['lang'] ?? 'en',
-            ];
-        }
-    }
+    $role = (string)($u['role'] ?? '');
+    $adm = ($role === 'admin');
+    $seeCost = ($role !== 'sales');
+    $money = lseCanDo($role, 'money');
+    $buy = ($role !== 'sales');
+
     $m = [
         'me' => [
             'id' => (int)$u['id'],
-            'name' => $u['name'],
-            'login' => $u['login'],
-            'role' => $u['role'],
-            'lang' => $u['lang'] ?? 'en',
+            'name' => (string)($u['name'] ?? ''),
+            'login' => (string)($u['login'] ?? ''),
+            'role' => $role,
+            'lang' => (string)($u['lang'] ?? 'en'),
         ],
         'settings' => $d['settings'],
         'locations' => $d['locations'],
         'stock' => empty($d['stock']) ? new stdClass() : $d['stock'],
         'customers' => $d['customers'],
-        'suppliers' => $d['suppliers'],
         'couriers' => $d['couriers'],
         'codes' => $d['codes'],
         'returns' => $d['returns'],
-        'quotations' => $d['quotations'],
+        'takes' => $d['takes'],
         'app' => [
             'name' => LSE_APP_NAME,
             'version' => LSE_APP_VERSION,
@@ -586,52 +593,89 @@ function buildAppState(array $d, array $u, Storage $storage): array {
             'dataDir' => $storage->dataDirLabel(),
         ],
     ];
-    if ($admin) {
+
+    if ($seeCost) {
         $m['products'] = $d['products'];
         $m['orders'] = $d['orders'];
-        $m['remits'] = $d['remits'];
-        $m['ads'] = $d['ads'];
-        $m['purchaseOrders'] = $d['purchaseOrders'];
+    } else {
+        $prods = [];
+        foreach ($d['products'] as $p) {
+            $vars = [];
+            foreach ($p['variants'] ?? [] as $v) {
+                $v['cost'] = 0.0;
+                $vars[] = $v;
+            }
+            $p['variants'] = $vars;
+            $prods[] = $p;
+        }
+        $m['products'] = $prods;
+        $ords = [];
+        foreach ($d['orders'] as $o) {
+            $lines = [];
+            foreach ($o['lines'] ?? [] as $l) {
+                $l['cost'] = 0.0;
+                $lines[] = $l;
+            }
+            $o['lines'] = $lines;
+            $o['commission'] = 0.0;
+            $ords[] = $o;
+        }
+        $m['orders'] = $ords;
+    }
+
+    if ($buy) {
+        $m['suppliers'] = $d['suppliers'];
+        $m['pos'] = $d['pos'];
         $m['purchases'] = $d['purchases'];
-        $m['expenses'] = $d['expenses'];
-        $m['users'] = $safeUsers;
+        $m['pReturns'] = $d['pReturns'];
         $mv = $d['moves'];
         if (count($mv) > 800) {
             $mv = array_slice($mv, -800);
         }
         $m['moves'] = array_values($mv);
-        return $m;
+    } else {
+        $m['suppliers'] = [];
+        $m['pos'] = [];
+        $m['purchases'] = [];
+        $m['pReturns'] = [];
+        $m['moves'] = [];
     }
-    $prods = [];
-    foreach ($d['products'] as $p) {
-        $vars = [];
-        foreach ($p['variants'] ?? [] as $v) {
-            $v['cost'] = 0.0;
-            $vars[] = $v;
+
+    if ($money) {
+        $m['remits'] = $d['remits'];
+        $m['ads'] = $d['ads'];
+        $m['expenses'] = $d['expenses'];
+        $m['supPays'] = $d['supPays'];
+    } else {
+        $m['remits'] = [];
+        $m['ads'] = [];
+        $m['expenses'] = [];
+        $m['supPays'] = [];
+    }
+
+    if ($adm) {
+        $safeUsers = [];
+        foreach ($d['users'] as $x) {
+            $safeUsers[] = [
+                'id' => (int)$x['id'],
+                'name' => (string)($x['name'] ?? ''),
+                'login' => (string)($x['login'] ?? ''),
+                'role' => (string)($x['role'] ?? ''),
+                'active' => !empty($x['active']),
+                'lang' => (string)($x['lang'] ?? 'en'),
+            ];
         }
-        $p['variants'] = $vars;
-        $prods[] = $p;
-    }
-    $ords = [];
-    foreach ($d['orders'] as $o) {
-        $lines = [];
-        foreach ($o['lines'] ?? [] as $l) {
-            $l['cost'] = 0.0;
-            $lines[] = $l;
+        $m['users'] = $safeUsers;
+        $au = $d['audit'];
+        if (count($au) > 400) {
+            $au = array_slice($au, -400);
         }
-        $o['lines'] = $lines;
-        $o['commission'] = 0.0;
-        $ords[] = $o;
+        $m['audit'] = array_values($au);
+    } else {
+        $m['users'] = [];
+        $m['audit'] = [];
     }
-    $m['products'] = $prods;
-    $m['orders'] = $ords;
-    $m['remits'] = [];
-    $m['ads'] = [];
-    $m['purchaseOrders'] = [];
-    $m['purchases'] = [];
-    $m['expenses'] = [];
-    $m['users'] = [];
-    $m['moves'] = [];
+
     return $m;
 }
 
@@ -663,31 +707,27 @@ function handleSaveProduct(array &$d, array $in): array {
         }
     }
     $isBundle = !empty($in['isBundle']);
-    $bundle = is_array($in['bundle'] ?? null) ? array_values($in['bundle']) : [];
+    $bundle = [];
     if ($isBundle) {
         $kind = 'physical';
-        if (count($bundle) === 0) {
+        $bundleIn = is_array($in['bundle'] ?? null) ? array_values($in['bundle']) : [];
+        if (count($bundleIn) === 0) {
             throw bad('A bundle needs at least one item');
         }
         if (count($variants) !== 1) {
             throw bad('A bundle is sold as one item - keep a single variant');
         }
-        foreach ($bundle as $b) {
+        foreach ($bundleIn as $b) {
             $bvid = (int)($b['variantId'] ?? 0);
             $bqty = (int)($b['qty'] ?? 0);
-            if (!isset($vidx[$bvid]) || $bqty <= 0) {
+            if (!isset($vidx[$bvid]) || !empty($d['products'][$vidx[$bvid][0]]['isBundle']) || $bqty <= 0) {
                 throw bad('Bundle items must be normal physical items with a quantity');
             }
-            $refP = $d['products'][$vidx[$bvid][0]];
-            if (!empty($refP['isBundle'])) {
-                throw bad('Bundle items must be normal physical items with a quantity');
-            }
-            if ($old !== null && (int)$refP['id'] === (int)$old['id']) {
+            if ($old !== null && (int)$d['products'][$vidx[$bvid][0]]['id'] === (int)$old['id']) {
                 throw bad('A bundle cannot contain itself');
             }
+            $bundle[] = ['variantId' => $bvid, 'qty' => $bqty];
         }
-    } else {
-        $bundle = [];
     }
 
     $newID = $id !== 0 ? $id : ((int)($d['seq']['product'] ?? 0) + 1);
@@ -731,15 +771,15 @@ function handleSaveProduct(array &$d, array $in): array {
         if ($sku === '') {
             $sku = sprintf('SKU-%05d', $vid);
         }
-        $lsku = strtolower($sku);
-        if (isset($skus[$lsku]) && $skus[$lsku] !== $vid) {
+        $skuLow = strtolower($sku);
+        if (isset($skus[$skuLow]) && $skus[$skuLow] !== $vid) {
             throw bad("SKU {$sku} is already used by another item");
         }
-        $skus[$lsku] = $vid;
+        $skus[$skuLow] = $vid;
         $variants[$i] = [
             'id' => $vid,
             'sku' => $sku,
-            'barcode' => (string)($v['barcode'] ?? ''),
+            'barcode' => trim((string)($v['barcode'] ?? '')),
             'attrs' => trim((string)($v['attrs'] ?? '')),
             'price' => $price,
             'cost' => $cost,
@@ -814,12 +854,14 @@ function handleDeleteProduct(array &$d, array $in): array {
         foreach ($o['lines'] ?? [] as $l) {
             if (!empty($vs[(int)$l['variantId']])) {
                 $used = true;
+                break 2;
             }
         }
     }
     foreach ($d['moves'] as $m) {
         if (!empty($vs[(int)$m['variantId']])) {
             $used = true;
+            break;
         }
     }
     if ($used) {
@@ -830,272 +872,700 @@ function handleDeleteProduct(array &$d, array $in): array {
     return ['deleted' => true];
 }
 
+function handleSaveSupplier(array &$d, array $in): ?array {
+    $id = (int)($in['id'] ?? 0);
+    if (!empty($in['delete'])) {
+        $used = false;
+        foreach ($d['pos'] as $p) {
+            if ((int)($p['supplierId'] ?? 0) === $id) { $used = true; break; }
+        }
+        if (!$used) {
+            foreach ($d['purchases'] as $p) {
+                if ((int)($p['supplierId'] ?? 0) === $id) { $used = true; break; }
+            }
+        }
+        if (!$used) {
+            foreach ($d['supPays'] as $p) {
+                if ((int)($p['supplierId'] ?? 0) === $id) { $used = true; break; }
+            }
+        }
+        if (!$used) {
+            foreach ($d['pReturns'] as $p) {
+                if ((int)($p['supplierId'] ?? 0) === $id) { $used = true; break; }
+            }
+        }
+        if ($used) {
+            foreach ($d['suppliers'] as &$sp) {
+                if ((int)$sp['id'] === $id) {
+                    $sp['inactive'] = true;
+                    return ['deactivated' => true];
+                }
+            }
+            unset($sp);
+        }
+        removeByID($d['suppliers'], $id);
+        return null;
+    }
+    $name = trim((string)($in['name'] ?? ''));
+    if ($name === '') {
+        throw bad('Supplier name is required');
+    }
+    foreach ($d['suppliers'] as $x) {
+        if ((int)$x['id'] !== $id && strcasecmp((string)$x['name'], $name) === 0) {
+            throw bad('A supplier with this name already exists');
+        }
+    }
+    $terms = (int)($in['termsDays'] ?? 0);
+    if ($terms < 0) {
+        throw bad('Credit days cannot be negative');
+    }
+    $code = strtoupper(trim((string)($in['code'] ?? '')));
+    if ($code === '') {
+        if ($id !== 0) {
+            foreach ($d['suppliers'] as $x) {
+                if ((int)$x['id'] === $id) {
+                    $code = (string)($x['code'] ?? '');
+                    break;
+                }
+            }
+        }
+        if ($code === '') {
+            $code = sprintf('SUP-%03d', (int)($d['seq']['supplier'] ?? 0) + 1);
+        }
+    }
+    foreach ($d['suppliers'] as $x) {
+        if ((int)$x['id'] !== $id && strtoupper((string)($x['code'] ?? '')) === $code) {
+            throw bad('Supplier code ' . $code . ' is already used');
+        }
+    }
+    if ($id === 0) {
+        $id = nextID($d, 'supplier');
+    }
+    $sup = [
+        'id' => $id,
+        'code' => $code,
+        'name' => $name,
+        'contact' => (string)($in['contact'] ?? ''),
+        'phone' => (string)($in['phone'] ?? ''),
+        'email' => (string)($in['email'] ?? ''),
+        'address' => (string)($in['address'] ?? ''),
+        'vatNo' => (string)($in['vatNo'] ?? ''),
+        'termsDays' => $terms,
+        'bank' => (string)($in['bank'] ?? ''),
+        'opening' => (float)($in['opening'] ?? 0),
+        'inactive' => !empty($in['inactive']),
+        'notes' => (string)($in['notes'] ?? ''),
+    ];
+    upsertByID($d['suppliers'], $id, $sup);
+    return ['id' => $id];
+}
+
+function poRecalc(array &$po): void {
+    $all = true;
+    $any = false;
+    foreach ($po['lines'] as $l) {
+        $r = (int)($l['received'] ?? 0);
+        $q = (int)($l['qty'] ?? 0);
+        if ($r < $q) {
+            $all = false;
+        }
+        if ($r > 0) {
+            $any = true;
+        }
+    }
+    if ($all) {
+        $po['status'] = 'received';
+    } elseif ($any) {
+        $po['status'] = 'partial';
+    } elseif ($po['status'] === 'received' || $po['status'] === 'partial') {
+        $po['status'] = 'sent';
+    }
+}
+
 function handleSavePO(array &$d, array $in, array $u): array {
     $vidx = reindexVidx($d);
-    $linesIn = is_array($in['lines'] ?? null) ? array_values($in['lines']) : [];
-    if (count($linesIn) === 0) {
-        throw bad('Add at least one item to the purchase order');
+    $supId = (int)($in['supplierId'] ?? 0);
+    $sup = null;
+    foreach ($d['suppliers'] as $s) {
+        if ((int)$s['id'] === $supId) { $sup = $s; break; }
+    }
+    if ($sup === null) {
+        throw bad('Choose the supplier');
     }
     $locId = (int)($in['locId'] ?? 0);
     if (locByID($d, $locId) === null) {
-        throw bad('Choose a destination warehouse / location');
+        throw bad('Choose the location the goods will be delivered to');
     }
-    $disc = (float)($in['discount'] ?? 0);
-    $ship = (float)($in['shipping'] ?? 0);
-    if ($disc < 0 || $ship < 0) {
-        throw bad('Discount and shipping cannot be negative');
+    $linesIn = is_array($in['lines'] ?? null) ? array_values($in['lines']) : [];
+    if (count($linesIn) === 0) {
+        throw bad('Add at least one item');
     }
+    $status = ($in['status'] ?? '') === 'sent' ? 'sent' : 'draft';
+    $total = 0.0;
+    $lines = [];
+    $seen = [];
+    foreach ($linesIn as $l) {
+        $vid = (int)($l['variantId'] ?? 0);
+        if (!isset($vidx[$vid])) {
+            throw bad('Only normal physical items can be ordered');
+        }
+        [$pi, $vi] = $vidx[$vid];
+        $p = $d['products'][$pi];
+        if (!trackedProduct($p)) {
+            throw bad('Only normal physical items can be ordered');
+        }
+        if (isset($seen[$vid])) {
+            throw bad($p['name'] . ' is listed twice');
+        }
+        $seen[$vid] = true;
+        $qty = (int)($l['qty'] ?? 0);
+        $cost = (float)($l['cost'] ?? 0);
+        if ($qty <= 0 || $cost < 0) {
+            throw bad('Quantity must be 1 or more and cost cannot be negative');
+        }
+        $lines[] = [
+            'variantId' => $vid,
+            'qty' => $qty,
+            'cost' => $cost,
+            'received' => 0,
+        ];
+        $total += $qty * $cost;
+    }
+    $total = lseRound2($total);
+    $date = lseFirstNonEmpty((string)($in['date'] ?? ''), lseToday());
     $id = (int)($in['id'] ?? 0);
-    $old = null;
-    if ($id !== 0) {
+    $no = '';
+    $by = (string)($u['name'] ?? '');
+    if ($id === 0) {
+        $id = nextID($d, 'po');
+        $no = nextNumber($d, 'pono', 'PO-');
+    } else {
         $poi = poIdxByID($d, $id);
         if ($poi === null) {
             throw bad('Purchase order not found');
         }
-        $old = $d['purchaseOrders'][$poi];
-        if (in_array($old['status'] ?? '', ['partial', 'received', 'cancelled'], true)) {
-            throw bad('Cannot edit a purchase order that is already ' . $old['status']);
+        $old = $d['pos'][$poi];
+        if ($old['status'] !== 'draft' && $old['status'] !== 'sent') {
+            throw bad('This purchase order can no longer be edited');
         }
-    }
-    $sub = 0.0;
-    $lines = [];
-    foreach ($linesIn as $l) {
-        $vid = (int)($l['variantId'] ?? 0);
-        if (!isset($vidx[$vid]) || !trackedProduct($d['products'][$vidx[$vid][0]])) {
-            throw bad('Purchase orders only support physical stock items');
+        foreach ($old['lines'] as $l) {
+            if ((int)($l['received'] ?? 0) > 0) {
+                throw bad('Goods were already received against this order');
+            }
         }
-        $qty = (int)($l['qty'] ?? 0);
-        $cost = (float)($l['cost'] ?? 0);
-        if ($qty <= 0 || $cost < 0) {
-            throw bad('Quantity must be 1 or more; cost cannot be negative');
-        }
-        [$pi, $vi] = $vidx[$vid];
-        $p = $d['products'][$pi];
-        $v = $p['variants'][$vi];
-        $lines[] = [
-            'variantId' => $vid,
-            'name' => $p['name'],
-            'sku' => $v['sku'],
-            'attrs' => $v['attrs'] ?? '',
-            'qty' => $qty,
-            'receivedQty' => 0,
-            'cost' => $cost,
-        ];
-        $sub += $qty * $cost;
+        $no = (string)$old['no'];
+        $by = (string)$old['by'];
     }
-    $sub = lseRound2($sub);
-    $tot = lseRound2($sub - $disc + $ship);
-    if ($tot < 0) {
-        throw bad('Discount cannot be more than the subtotal');
-    }
-    $st = (($in['status'] ?? '') === 'ordered') ? 'ordered' : 'draft';
     $po = [
-        'id' => $old !== null ? (int)$old['id'] : nextID($d, 'po'),
-        'no' => $old !== null ? (string)$old['no'] : nextNumber($d, 'po_no', lseFirstNonEmpty((string)($d['settings']['poPrefix'] ?? ''), 'PO-')),
-        'date' => lseFirstNonEmpty((string)($in['date'] ?? ''), lseToday()),
-        'expected' => (string)($in['expected'] ?? ''),
-        'supplierId' => (int)($in['supplierId'] ?? 0),
+        'id' => $id,
+        'no' => $no,
+        'date' => $date,
+        'supplierId' => $supId,
         'locId' => $locId,
+        'expected' => (string)($in['expected'] ?? ''),
         'lines' => $lines,
-        'subtotal' => $sub,
-        'discount' => $disc,
-        'shipping' => $ship,
-        'total' => $tot,
-        'status' => $st,
+        'total' => $total,
+        'status' => $status,
         'notes' => (string)($in['notes'] ?? ''),
-        'by' => $old !== null ? (string)$old['by'] : (string)$u['name'],
-        'created' => $old !== null ? (string)$old['created'] : lseNowStr(),
+        'by' => $by,
     ];
-    upsertByID($d['purchaseOrders'], $po['id'], $po);
-    return ['id' => $po['id'], 'no' => $po['no']];
+    upsertByID($d['pos'], $id, $po);
+    return ['id' => $id, 'no' => $no];
 }
 
 function handlePOStatus(array &$d, array $in): void {
-    $poi = poIdxByID($d, (int)($in['id'] ?? 0));
+    $id = (int)($in['id'] ?? 0);
+    $status = (string)($in['status'] ?? '');
+    $poi = poIdxByID($d, $id);
     if ($poi === null) {
         throw bad('Purchase order not found');
     }
-    $st = (string)($in['status'] ?? '');
-    $cur = (string)($d['purchaseOrders'][$poi]['status'] ?? '');
-    if ($st === 'ordered') {
-        if ($cur !== 'draft') {
-            throw bad('Only a draft PO can be marked as ordered');
-        }
-        $d['purchaseOrders'][$poi]['status'] = 'ordered';
-    } elseif ($st === 'cancelled') {
-        if ($cur === 'partial' || $cur === 'received') {
-            throw bad('Goods have already been received against this PO');
-        }
-        $d['purchaseOrders'][$poi]['status'] = 'cancelled';
-    } else {
-        throw bad('Invalid PO status');
+    $po = &$d['pos'][$poi];
+    $recv = 0;
+    foreach ($po['lines'] as $l) {
+        $recv += (int)($l['received'] ?? 0);
     }
+    switch ($status) {
+        case 'sent':
+            if ($po['status'] !== 'draft') {
+                throw bad('Only a draft can be marked as sent');
+            }
+            break;
+        case 'cancelled':
+            if ($recv > 0 || ($po['status'] !== 'draft' && $po['status'] !== 'sent')) {
+                throw bad("Goods were already received - use 'Close short' instead");
+            }
+            break;
+        case 'closed':
+            if ($po['status'] !== 'partial' && $po['status'] !== 'sent') {
+                throw bad('Nothing to close');
+            }
+            break;
+        default:
+            throw bad('Unknown status');
+    }
+    $po['status'] = $status;
 }
 
 function handleDeletePO(array &$d, array $in): void {
     $id = (int)($in['id'] ?? 0);
     $poi = poIdxByID($d, $id);
     if ($poi === null) {
-        throw bad('Purchase order not found');
+        throw bad('Not found');
     }
-    $st = (string)($d['purchaseOrders'][$poi]['status'] ?? '');
-    if ($st === 'partial' || $st === 'received') {
-        throw bad('Cannot delete a PO that has received goods');
+    $po = $d['pos'][$poi];
+    if ($po['status'] !== 'draft' && $po['status'] !== 'cancelled') {
+        throw bad('Only draft or cancelled orders can be deleted');
     }
-    foreach ($d['purchases'] as $p) {
-        if ((int)($p['poId'] ?? 0) === $id) {
-            throw bad('Cannot delete a PO linked to a GRN');
-        }
-    }
-    removeByID($d['purchaseOrders'], $id);
+    removeByID($d['pos'], $id);
 }
 
 function handleStockIn(array &$d, array $in, array $u): array {
     $vidx = reindexVidx($d);
-    $lines = is_array($in['lines'] ?? null) ? array_values($in['lines']) : [];
-    if (count($lines) === 0) {
+    $linesIn = is_array($in['lines'] ?? null) ? array_values($in['lines']) : [];
+    if (count($linesIn) === 0) {
         throw bad('Add at least one item');
+    }
+    $poId = (int)($in['poId'] ?? 0);
+    $po = null;
+    $poi = null;
+    if ($poId !== 0) {
+        $poi = poIdxByID($d, $poId);
+        if ($poi === null || ($d['pos'][$poi]['status'] !== 'sent' && $d['pos'][$poi]['status'] !== 'partial')) {
+            throw bad('This purchase order is not open for receiving');
+        }
+        $po = &$d['pos'][$poi];
+        $in['supplierId'] = $po['supplierId'];
+        if (empty($in['locId'])) {
+            $in['locId'] = $po['locId'];
+        }
+    }
+    $supId = (int)($in['supplierId'] ?? 0);
+    $sup = null;
+    if ($supId !== 0) {
+        foreach ($d['suppliers'] as $s) {
+            if ((int)$s['id'] === $supId) { $sup = $s; break; }
+        }
+        if ($sup === null) {
+            throw bad('Supplier not found');
+        }
     }
     $locId = (int)($in['locId'] ?? 0);
     if (locByID($d, $locId) === null) {
         throw bad('Choose a location');
     }
-    $poId = (int)($in['poId'] ?? 0);
-    $poi = null;
-    $poNo = '';
-    $supId = (int)($in['supplierId'] ?? 0);
-    if ($poId !== 0) {
-        $poi = poIdxByID($d, $poId);
-        if ($poi === null) {
-            throw bad('Purchase order not found');
-        }
-        $poSt = (string)($d['purchaseOrders'][$poi]['status'] ?? '');
-        if ($poSt === 'received' || $poSt === 'cancelled') {
-            throw bad("This purchase order is already {$poSt}");
-        }
-        $poNo = (string)$d['purchaseOrders'][$poi]['no'];
-        if ($supId === 0) {
-            $supId = (int)$d['purchaseOrders'][$poi]['supplierId'];
-        }
-    }
-    foreach ($lines as $l) {
+    $seen = [];
+    foreach ($linesIn as $l) {
         $vid = (int)($l['variantId'] ?? 0);
-        if (!isset($vidx[$vid]) || !trackedProduct($d['products'][$vidx[$vid][0]])) {
+        if (!isset($vidx[$vid])) {
             throw bad('Only normal physical items can be received into stock');
         }
-        if ((int)($l['qty'] ?? 0) <= 0 || (float)($l['cost'] ?? 0) < 0 || (float)($l['price'] ?? 0) < 0) {
+        [$pi, $vi] = $vidx[$vid];
+        $p = $d['products'][$pi];
+        if (!trackedProduct($p)) {
+            throw bad('Only normal physical items can be received into stock');
+        }
+        $qty = (int)($l['qty'] ?? 0);
+        $cost = (float)($l['cost'] ?? 0);
+        $price = (float)($l['price'] ?? 0);
+        if ($qty <= 0 || $cost < 0 || $price < 0) {
             throw bad('Quantity must be 1 or more; cost cannot be negative');
         }
-    }
-    if ($poi !== null) {
-        $rem = [];
-        foreach ($d['purchaseOrders'][$poi]['lines'] as $pl) {
-            $pvid = (int)$pl['variantId'];
-            $rem[$pvid] = ($rem[$pvid] ?? 0) + ((int)$pl['qty'] - (int)($pl['receivedQty'] ?? 0));
+        if (isset($seen[$vid])) {
+            throw bad($p['name'] . ' is listed twice');
         }
-        foreach ($lines as $l) {
-            $vid = (int)$l['variantId'];
-            $q = (int)$l['qty'];
-            if ($q > ($rem[$vid] ?? 0)) {
-                [$pi, $vi] = $vidx[$vid];
-                $p = $d['products'][$pi];
-                $vr = $p['variants'][$vi];
-                throw bad(sprintf('Received qty exceeds PO remaining qty for %s %s (remaining %d)', $p['name'], $vr['attrs'] ?? '', $rem[$vid] ?? 0));
+        $seen[$vid] = true;
+        if ($po !== null) {
+            $found = false;
+            foreach ($po['lines'] as $pl) {
+                if ((int)$pl['variantId'] === $vid) {
+                    $found = true;
+                    $rem = (int)$pl['qty'] - (int)($pl['received'] ?? 0);
+                    if ($qty > $rem) {
+                        throw bad(sprintf('%s: only %d still to receive on %s', $p['name'], $rem, $po['no']));
+                    }
+                }
             }
-            $rem[$vid] = ($rem[$vid] ?? 0) - $q;
+            if (!$found) {
+                throw bad(sprintf('%s is not on %s', $p['name'], $po['no']));
+            }
         }
     }
-    $supInv = (string)($in['supplierInv'] ?? '');
-    $pur = [
-        'id' => nextID($d, 'purchase'),
-        'no' => nextNumber($d, 'grn', lseFirstNonEmpty((string)($d['settings']['grnPrefix'] ?? ''), 'GRN-')),
-        'poId' => $poId,
-        'poNo' => $poNo,
-        'supplierInv' => $supInv,
-        'date' => lseFirstNonEmpty((string)($in['date'] ?? ''), lseToday()),
-        'supplierId' => $supId,
-        'locId' => $locId,
-        'lines' => [],
-        'total' => 0.0,
-        'paid' => 0.0,
-        'payments' => [],
-        'note' => (string)($in['note'] ?? ''),
-        'by' => (string)$u['name'],
-    ];
+    $id = nextID($d, 'purchase');
+    $no = nextNumber($d, 'grn', 'GRN-');
+    $date = lseFirstNonEmpty((string)($in['date'] ?? ''), lseToday());
+    $by = (string)($u['name'] ?? '');
+    $terms = (int)($sup['termsDays'] ?? 0);
+    $dueDate = addDaysISO($date, $terms);
     $total = 0.0;
-    foreach ($lines as $l) {
+    $purchLines = [];
+    foreach ($linesIn as $l) {
         $vid = (int)$l['variantId'];
         $qty = (int)$l['qty'];
-        $cost = (float)($l['cost'] ?? 0);
+        $cost = (float)$l['cost'];
         $price = (float)($l['price'] ?? 0);
         [$pi, $vi] = $vidx[$vid];
         $tot = stockTotal($d, $vid);
-        $curCost = (float)($d['products'][$pi]['variants'][$vi]['cost'] ?? 0);
+        $oldCost = (float)($d['products'][$pi]['variants'][$vi]['cost'] ?? 0);
         if ($tot > 0) {
-            $d['products'][$pi]['variants'][$vi]['cost'] = lseRound2(($tot * $curCost + $qty * $cost) / ($tot + $qty));
+            $newCost = lseRound2(($tot * $oldCost + $qty * $cost) / ($tot + $qty));
+            $d['products'][$pi]['variants'][$vi]['cost'] = $newCost;
         } else {
             $d['products'][$pi]['variants'][$vi]['cost'] = $cost;
         }
         if ($price > 0) {
             $d['products'][$pi]['variants'][$vi]['price'] = $price;
         }
-        addStock($d, $vid, $locId, $qty, 'in', $pur['no'], lseFirstNonEmpty($supInv, $pur['note']), $cost, (string)$u['name']);
+        addStock($d, $vid, $locId, $qty, 'in', $no, (string)($in['note'] ?? ''), $cost, $by);
         $total += $qty * $cost;
-        $pur['lines'][] = ['variantId' => $vid, 'qty' => $qty, 'cost' => $cost, 'price' => $price];
-    }
-    $pur['total'] = lseRound2($total);
-    $paid = max(0.0, min((float)($in['paid'] ?? 0), $pur['total']));
-    $pur['paid'] = $paid;
-    if ($paid > 0) {
-        $pur['payments'][] = ['date' => $pur['date'], 'amount' => $paid, 'method' => lseValidMethod((string)($in['payMethod'] ?? 'cash')), 'note' => 'At GRN', 'by' => (string)$u['name']];
-    }
-    if ($poi !== null) {
-        foreach ($lines as $l) {
-            $left = (int)$l['qty'];
-            foreach ($d['purchaseOrders'][$poi]['lines'] as $i => $pl) {
-                if ((int)$pl['variantId'] === (int)$l['variantId'] && $left > 0) {
-                    $cap = (int)$pl['qty'] - (int)($pl['receivedQty'] ?? 0);
-                    $add = min($cap, $left);
-                    $d['purchaseOrders'][$poi]['lines'][$i]['receivedQty'] = (int)($pl['receivedQty'] ?? 0) + $add;
-                    $left -= $add;
+        $purchLines[] = [
+            'variantId' => $vid,
+            'qty' => $qty,
+            'cost' => $cost,
+            'price' => $price,
+        ];
+        if ($po !== null) {
+            foreach ($po['lines'] as &$pol) {
+                if ((int)$pol['variantId'] === $vid) {
+                    $pol['received'] = (int)($pol['received'] ?? 0) + $qty;
                 }
             }
+            unset($pol);
         }
-        $allDone = true;
-        foreach ($d['purchaseOrders'][$poi]['lines'] as $pl) {
-            if ((int)($pl['receivedQty'] ?? 0) < (int)$pl['qty']) {
-                $allDone = false;
-                break;
-            }
-        }
-        $d['purchaseOrders'][$poi]['status'] = $allDone ? 'received' : 'partial';
     }
-    $d['purchases'][] = $pur;
-    return ['id' => $pur['id'], 'no' => $pur['no']];
+    $total = lseRound2($total);
+    if ($po !== null) {
+        poRecalc($po);
+    }
+    $grn = [
+        'id' => $id,
+        'no' => $no,
+        'date' => $date,
+        'supplierId' => $supId,
+        'locId' => $locId,
+        'lines' => $purchLines,
+        'total' => $total,
+        'note' => (string)($in['note'] ?? ''),
+        'by' => $by,
+        'poId' => $poId,
+        'invNo' => (string)($in['invNo'] ?? ''),
+        'dueDate' => $dueDate,
+        'voided' => false,
+    ];
+    $d['purchases'][] = $grn;
+    return ['no' => $no];
 }
 
-function handlePurchasePayment(array &$d, array $in, array $u): void {
-    $pi = purchaseIdxByID($d, (int)($in['id'] ?? 0));
-    if ($pi === null) {
+function handleVoidGRN(array &$d, array $in, array $u): void {
+    $id = (int)($in['id'] ?? 0);
+    $gi = null;
+    foreach ($d['purchases'] as $i => $p) {
+        if ((int)$p['id'] === $id) { $gi = $i; break; }
+    }
+    if ($gi === null) {
         throw bad('GRN not found');
+    }
+    $g = &$d['purchases'][$gi];
+    if (!empty($g['voided'])) {
+        throw bad('Already voided');
+    }
+    $vidx = reindexVidx($d);
+    foreach ($g['lines'] as $l) {
+        $vid = (int)$l['variantId'];
+        $qty = (int)$l['qty'];
+        if (stockAt($d, $vid, (int)$g['locId']) < $qty) {
+            $name = isset($vidx[$vid]) ? $d['products'][$vidx[$vid][0]]['name'] : 'item';
+            throw bad(sprintf('%s: part of this stock was already sold or moved. Use a purchase return or a stock adjustment instead.', $name));
+        }
+    }
+    foreach ($g['lines'] as $l) {
+        $vid = (int)$l['variantId'];
+        $qty = (int)$l['qty'];
+        $cost = (float)($l['cost'] ?? 0);
+        addStock($d, $vid, (int)$g['locId'], -$qty, 'void', (string)$g['no'], 'GRN voided', $cost, (string)$u['name']);
+    }
+    $g['voided'] = true;
+    $poId = (int)($g['poId'] ?? 0);
+    if ($poId !== 0) {
+        $poi = poIdxByID($d, $poId);
+        if ($poi !== null) {
+            $po = &$d['pos'][$poi];
+            foreach ($g['lines'] as $l) {
+                $vid = (int)$l['variantId'];
+                $qty = (int)$l['qty'];
+                foreach ($po['lines'] as &$pol) {
+                    if ((int)$pol['variantId'] === $vid) {
+                        $pol['received'] = max(0, (int)($pol['received'] ?? 0) - $qty);
+                    }
+                }
+                unset($pol);
+            }
+            poRecalc($po);
+        }
+    }
+}
+
+function handleSaveSupplierPayment(array &$d, array $in, array $u): array {
+    $supId = (int)($in['supplierId'] ?? 0);
+    $sup = null;
+    foreach ($d['suppliers'] as $s) {
+        if ((int)$s['id'] === $supId) { $sup = $s; break; }
+    }
+    if ($sup === null) {
+        throw bad('Choose the supplier');
     }
     $amt = (float)($in['amount'] ?? 0);
     if ($amt <= 0) {
-        throw bad('Enter an amount');
+        throw bad('Enter the amount paid');
     }
-    $grn = &$d['purchases'][$pi];
-    $bal = lseRound2((float)$grn['total'] - (float)($grn['paid'] ?? 0));
-    if ($amt > $bal + 0.005) {
-        throw bad(sprintf('Amount exceeds balance due (%.2f)', max($bal, 0.0)));
-    }
-    $grn['payments'][] = [
-        'date' => lseFirstNonEmpty((string)($in['date'] ?? ''), lseToday()),
-        'amount' => $amt,
-        'method' => lseValidMethod((string)($in['method'] ?? 'cash')),
+    $method = (($in['method'] ?? '') === 'bank') ? 'bank' : 'cash';
+    $date = lseFirstNonEmpty((string)($in['date'] ?? ''), lseToday());
+    $id = nextID($d, 'suppay');
+    $no = nextNumber($d, 'sp', 'SP-');
+    $sp = [
+        'id' => $id,
+        'no' => $no,
+        'date' => $date,
+        'supplierId' => $supId,
+        'amount' => lseRound2($amt),
+        'method' => $method,
+        'ref' => (string)($in['ref'] ?? ''),
         'note' => (string)($in['note'] ?? ''),
-        'by' => (string)$u['name'],
+        'by' => (string)($u['name'] ?? ''),
     ];
-    $grn['paid'] = lseRound2((float)($grn['paid'] ?? 0) + $amt);
+    $d['supPays'][] = $sp;
+    return ['no' => $no];
+}
+
+function handleDeleteSupplierPayment(array &$d, array $in): void {
+    $id = (int)($in['id'] ?? 0);
+    removeByID($d['supPays'], $id);
+}
+
+function handleSavePurchaseReturn(array &$d, array $in, array $u): array {
+    $supId = (int)($in['supplierId'] ?? 0);
+    $sup = null;
+    foreach ($d['suppliers'] as $s) {
+        if ((int)$s['id'] === $supId) { $sup = $s; break; }
+    }
+    if ($sup === null) {
+        throw bad('Choose the supplier');
+    }
+    $locId = (int)($in['locId'] ?? 0);
+    if (locByID($d, $locId) === null) {
+        throw bad('Choose the location the goods are returned from');
+    }
+    $linesIn = is_array($in['lines'] ?? null) ? array_values($in['lines']) : [];
+    if (count($linesIn) === 0) {
+        throw bad('Add at least one item');
+    }
+    $vidx = reindexVidx($d);
+    $id = nextID($d, 'pret');
+    $no = nextNumber($d, 'prt', 'PRT-');
+    $date = lseFirstNonEmpty((string)($in['date'] ?? ''), lseToday());
+    $by = (string)($u['name'] ?? '');
+    $total = 0.0;
+    $retLines = [];
+    foreach ($linesIn as $l) {
+        $vid = (int)($l['variantId'] ?? 0);
+        $qty = (int)($l['qty'] ?? 0);
+        $cost = (float)($l['cost'] ?? 0);
+        if (!isset($vidx[$vid]) || !trackedProduct($d['products'][$vidx[$vid][0]]) || $qty <= 0 || $cost < 0) {
+            throw bad('Check the items, quantities and costs');
+        }
+        $avail = stockAt($d, $vid, $locId);
+        if ($avail < $qty) {
+            $name = $d['products'][$vidx[$vid][0]]['name'] . ' ' . ($d['products'][$vidx[$vid][0]]['variants'][$vidx[$vid][1]]['attrs'] ?? '');
+            throw bad(sprintf('Not enough stock to return: %s (have %d)', $name, $avail));
+        }
+        addStock($d, $vid, $locId, -$qty, 'preturn', $no, (string)($in['note'] ?? ''), $cost, $by);
+        $total += $qty * $cost;
+        $retLines[] = [
+            'variantId' => $vid,
+            'qty' => $qty,
+            'cost' => $cost,
+            'price' => (float)($l['price'] ?? 0),
+        ];
+    }
+    $total = lseRound2($total);
+    $pr = [
+        'id' => $id,
+        'no' => $no,
+        'date' => $date,
+        'supplierId' => $supId,
+        'locId' => $locId,
+        'lines' => $retLines,
+        'total' => $total,
+        'note' => (string)($in['note'] ?? ''),
+        'by' => $by,
+    ];
+    $d['pReturns'][] = $pr;
+    return ['no' => $no];
+}
+
+function handleSaveExpense(array &$d, array $in, array $u): void {
+    if (!empty($in['delete'])) {
+        $id = (int)($in['id'] ?? 0);
+        removeByID($d['expenses'], $id);
+        return;
+    }
+    $cat = trim((string)($in['category'] ?? ''));
+    if ($cat === '') {
+        throw bad('Choose a category');
+    }
+    $amt = (float)($in['amount'] ?? 0);
+    if ($amt <= 0) {
+        throw bad('Enter the amount');
+    }
+    $method = (($in['method'] ?? '') === 'bank') ? 'bank' : 'cash';
+    $date = lseFirstNonEmpty((string)($in['date'] ?? ''), lseToday());
+    $id = (int)($in['id'] ?? 0);
+    $no = '';
+    $by = (string)($u['name'] ?? '');
+    if ($id === 0) {
+        $id = nextID($d, 'expense');
+        $no = nextNumber($d, 'exp', 'EXP-');
+    } else {
+        foreach ($d['expenses'] as $x) {
+            if ((int)$x['id'] === $id) {
+                $no = (string)$x['no'];
+                $by = (string)$x['by'];
+                break;
+            }
+        }
+    }
+    $ex = [
+        'id' => $id,
+        'no' => $no,
+        'date' => $date,
+        'category' => $cat,
+        'amount' => lseRound2($amt),
+        'method' => $method,
+        'payee' => (string)($in['payee'] ?? ''),
+        'ref' => (string)($in['ref'] ?? ''),
+        'note' => (string)($in['note'] ?? ''),
+        'by' => $by,
+    ];
+    upsertByID($d['expenses'], $id, $ex);
+}
+
+function handleNewTake(array &$d, array $in, array $u): array {
+    $locId = (int)($in['locId'] ?? 0);
+    if (locByID($d, $locId) === null) {
+        throw bad('Choose a location');
+    }
+    foreach ($d['takes'] as $t) {
+        if ((int)$t['locId'] === $locId && ($t['status'] ?? '') === 'open') {
+            throw bad(sprintf('There is already an open stock take for this location (%s)', $t['no']));
+        }
+    }
+    $id = nextID($d, 'take');
+    $no = nextNumber($d, 'st', 'ST-');
+    $lines = [];
+    foreach ($d['products'] as $p) {
+        if (empty($p['active']) || !trackedProduct($p)) {
+            continue;
+        }
+        foreach ($p['variants'] ?? [] as $v) {
+            $vid = (int)$v['id'];
+            $lines[] = [
+                'variantId' => $vid,
+                'system' => stockAt($d, $vid, $locId),
+                'counted' => 0,
+                'done' => false,
+            ];
+        }
+    }
+    if (count($lines) === 0) {
+        throw bad('There are no stock items to count');
+    }
+    $st = [
+        'id' => $id,
+        'no' => $no,
+        'date' => lseToday(),
+        'locId' => $locId,
+        'status' => 'open',
+        'lines' => $lines,
+        'note' => (string)($in['note'] ?? ''),
+        'by' => (string)($u['name'] ?? ''),
+        'posted' => '',
+    ];
+    $d['takes'][] = $st;
+    return ['id' => $id];
+}
+
+function handleSaveTake(array &$d, array $in): void {
+    $id = (int)($in['id'] ?? 0);
+    $ti = null;
+    foreach ($d['takes'] as $i => $t) {
+        if ((int)$t['id'] === $id) { $ti = $i; break; }
+    }
+    if ($ti === null || ($d['takes'][$ti]['status'] ?? '') !== 'open') {
+        throw bad('Stock take not found or already posted');
+    }
+    $t = &$d['takes'][$ti];
+    $idx = [];
+    foreach ($t['lines'] as $i => $l) {
+        $idx[(int)$l['variantId']] = $i;
+    }
+    foreach ($in['lines'] ?? [] as $l) {
+        $vid = (int)($l['variantId'] ?? 0);
+        if (!isset($idx[$vid])) {
+            continue;
+        }
+        $done = !empty($l['done']);
+        $counted = (int)($l['counted'] ?? 0);
+        if ($done && $counted < 0) {
+            throw bad('Counted quantity cannot be negative');
+        }
+        $li = $idx[$vid];
+        $t['lines'][$li]['counted'] = $counted;
+        $t['lines'][$li]['done'] = $done;
+    }
+}
+
+function handlePostTake(array &$d, array $in, array $u): void {
+    $id = (int)($in['id'] ?? 0);
+    $ti = null;
+    foreach ($d['takes'] as $i => $t) {
+        if ((int)$t['id'] === $id) { $ti = $i; break; }
+    }
+    if ($ti === null || ($d['takes'][$ti]['status'] ?? '') !== 'open') {
+        throw bad('Stock take not found or already posted');
+    }
+    $t = &$d['takes'][$ti];
+    $vidx = reindexVidx($d);
+    $locId = (int)$t['locId'];
+    foreach ($t['lines'] as $l) {
+        if (empty($l['done'])) {
+            continue;
+        }
+        $vid = (int)$l['variantId'];
+        $diff = (int)$l['counted'] - (int)$l['system'];
+        if ($diff === 0) {
+            continue;
+        }
+        if (stockAt($d, $vid, $locId) + $diff < 0) {
+            $name = isset($vidx[$vid]) ? $d['products'][$vidx[$vid][0]]['name'] : 'item';
+            throw bad(sprintf('%s: counted result would make stock negative - recount it', $name));
+        }
+        $cost = isset($vidx[$vid]) ? (float)($d['products'][$vidx[$vid][0]]['variants'][$vidx[$vid][1]]['cost'] ?? 0) : 0.0;
+        addStock($d, $vid, $locId, $diff, 'adjust', (string)$t['no'], 'Stock take', $cost, (string)($u['name'] ?? ''));
+    }
+    $t['status'] = 'posted';
+    $t['posted'] = lseNowStr();
+}
+
+function handleDeleteTake(array &$d, array $in): void {
+    $id = (int)($in['id'] ?? 0);
+    $ti = null;
+    foreach ($d['takes'] as $i => $t) {
+        if ((int)$t['id'] === $id) { $ti = $i; break; }
+    }
+    if ($ti === null || ($d['takes'][$ti]['status'] ?? '') !== 'open') {
+        throw bad('Only an open stock take can be deleted');
+    }
+    removeByID($d['takes'], $id);
 }
 
 function handleStockAdjust(array &$d, array $in, array $u): void {
@@ -1191,29 +1661,6 @@ function handleSaveLocation(array &$d, array $in): void {
     upsertByID($d['locations'], $id, ['id' => $id, 'name' => $name, 'type' => $type]);
 }
 
-function handleSaveSupplier(array &$d, array $in): ?array {
-    $id = (int)($in['id'] ?? 0);
-    if (!empty($in['delete'])) {
-        removeByID($d['suppliers'], $id);
-        return null;
-    }
-    $name = trim((string)($in['name'] ?? ''));
-    if ($name === '') {
-        throw bad('Supplier name is required');
-    }
-    if ($id === 0) {
-        $id = nextID($d, 'supplier');
-    }
-    upsertByID($d['suppliers'], $id, [
-        'id' => $id,
-        'name' => $name,
-        'phone' => (string)($in['phone'] ?? ''),
-        'address' => (string)($in['address'] ?? ''),
-        'notes' => (string)($in['notes'] ?? ''),
-    ]);
-    return ['id' => $id];
-}
-
 function handleSaveCustomer(array &$d, array $in, array $u): array {
     $id = (int)($in['id'] ?? 0);
     $name = trim((string)($in['name'] ?? ''));
@@ -1296,7 +1743,7 @@ function buildOrderAndCommit(array &$d, array $in, ?array $old, array $u): array
     }
 
     $o = $old !== null ? $old : [
-        'id' => 0, 'no' => '', 'invoiceNo' => '', 'invoiceDate' => '', 'dueDate' => '', 'date' => '', 'created' => lseNowStr(), 'channel' => '', 'channelRef' => '',
+        'id' => 0, 'no' => '', 'date' => '', 'created' => lseNowStr(), 'channel' => '', 'channelRef' => '',
         'customerId' => 0, 'cName' => '', 'cPhone' => '', 'cAddress' => '', 'cCity' => '', 'locId' => 0,
         'lines' => [], 'subtotal' => 0.0, 'codeDisc' => 0.0, 'code' => '', 'manualDisc' => 0.0,
         'pointsUsed' => 0.0, 'pointsValue' => 0.0, 'vat' => 0.0, 'shipping' => 0.0, 'total' => 0.0,
@@ -1371,51 +1818,57 @@ function buildOrderAndCommit(array &$d, array $in, ?array $old, array $u): array
         $name = 'Walk-in customer';
     }
     if ($cust !== null && !empty($cust['blacklisted']) && empty($in['force']) && ($old === null || (int)$old['customerId'] !== (int)$cust['id'])) {
-        throw bad('BLACKLISTED: ' . $cust['name'] . ' is blacklisted (' . ($cust['blackReason'] ?? '') . ')');
+        throw bad(sprintf('BLACKLISTED: %s is blacklisted (%s)', $cust['name'], $cust['blackReason'] ?? ''));
     }
     $o['cName'] = $name;
-    $o['cPhone'] = trim($inPhone);
-    $o['cAddress'] = trim((string)($in['cAddress'] ?? ''));
-    $o['cCity'] = trim((string)($in['cCity'] ?? ''));
-    if ($cust !== null) {
-        $o['cPhone'] = lseFirstNonEmpty($o['cPhone'], (string)($cust['phone'] ?? ''));
-        $o['cAddress'] = lseFirstNonEmpty($o['cAddress'], (string)($cust['address'] ?? ''));
-        $o['cCity'] = lseFirstNonEmpty($o['cCity'], (string)($cust['city'] ?? ''));
-    }
+    $o['cPhone'] = lseFirstNonEmpty(trim($inPhone), $cust ? (string)($cust['phone'] ?? '') : '');
+    $o['cAddress'] = lseFirstNonEmpty(trim((string)($in['cAddress'] ?? '')), $cust ? (string)($cust['address'] ?? '') : '');
+    $o['cCity'] = lseFirstNonEmpty(trim((string)($in['cCity'] ?? '')), $cust ? (string)($cust['city'] ?? '') : '');
+
     if ($o['pointsUsed'] > 0) {
         if ($cust === null) {
             throw bad('Loyalty points need a saved customer');
         }
-        $avail = (float)($cust['points'] ?? 0);
+        $avail = (float)$cust['points'];
         if ($old !== null && (int)$old['customerId'] === (int)$cust['id']) {
-            $avail += (float)($old['pointsUsed'] ?? 0);
+            $avail += (float)$old['pointsUsed'];
         }
         if ($o['pointsUsed'] > $avail) {
             throw bad(sprintf('Customer only has %.0f points', $avail));
         }
     }
+
     $inPaid = (float)($in['paid'] ?? 0);
     if ($inPaid < 0) {
         throw bad('Paid amount cannot be negative');
     }
+
     if ($old !== null && empty($old['cancelled'])) {
         restoreOrder($d, $vidx, $old, 'edit', (string)$u['name']);
     }
-    if ($o['no'] === '') {
-        $o['no'] = nextNumber($d, 'order', (string)($d['settings']['orderPrefix'] ?? 'ORD-'));
+
+    if (empty($o['no'])) {
+        $o['no'] = nextNumber($d, 'order', lseFirstNonEmpty((string)($d['settings']['orderPrefix'] ?? ''), 'ORD-'));
         $o['id'] = nextID($d, 'orderid');
     }
+
     computeOrder($d, $o);
     deductOrder($d, $vidx, $o, (string)$u['name']);
 
     if ($old === null) {
-        if ($inPaid > $o['total'] + 0.005) {
+        if ($inPaid > (float)$o['total'] + 0.005) {
             throw bad('Paid amount is more than the order total');
         }
         $o['payments'] = [];
         $o['paid'] = 0.0;
         if ($inPaid > 0) {
-            $o['payments'][] = ['date' => lseToday(), 'amount' => $inPaid, 'method' => $o['payMethod'], 'note' => 'At order', 'by' => (string)$u['name']];
+            $o['payments'][] = [
+                'date' => lseToday(),
+                'amount' => $inPaid,
+                'method' => $o['payMethod'],
+                'note' => 'At order',
+                'by' => (string)$u['name'],
+            ];
             $o['paid'] = $inPaid;
         }
         $st = (string)($in['status'] ?? 'new');
@@ -1424,38 +1877,29 @@ function buildOrderAndCommit(array &$d, array $in, ?array $old, array $u): array
         }
         $o['status'] = $st;
         $o['history'] = [['at' => lseNowStr(), 'status' => $st, 'note' => 'Order created', 'by' => (string)$u['name']]];
-    } elseif ((float)$o['paid'] > $o['total'] + 0.005) {
+    } elseif ((float)$o['paid'] > (float)$o['total'] + 0.005) {
         throw bad(sprintf('Order total is now less than what was already paid (%.2f). Record a refund first.', (float)$o['paid']));
     }
 
-    if (!empty($in['courierId'])) {
-        $o['courierId'] = (int)$in['courierId'];
+    $inCourId = (int)($in['courierId'] ?? 0);
+    if ($inCourId !== 0) {
+        $o['courierId'] = $inCourId;
         $o['waybill'] = trim((string)($in['waybill'] ?? ''));
         $o['courierFee'] = (float)($in['courierFee'] ?? 0);
     }
     if (!empty($o['courierId'])) {
-        $o['waybill'] = lseFirstNonEmpty(trim((string)($in['waybill'] ?? '')), (string)($o['waybill'] ?? ''));
+        $o['waybill'] = lseFirstNonEmpty((string)($in['waybill'] ?? ''), (string)$o['waybill']);
     }
-    if (($o['codStatus'] ?? '') === 'remitted' && $old !== null && abs($o['total'] - (float)$old['total']) > 0.005) {
+    if (($o['codStatus'] ?? '') === 'remitted' && $old !== null && abs((float)$o['total'] - (float)$old['total']) > 0.005) {
         throw bad('COD for this order is already remitted - the total cannot change');
-    }
-    if (empty($o['invoiceNo']) && (!empty($in['issueInvoice']) || ($o['status'] ?? '') === 'delivered')) {
-        $o['invoiceNo'] = nextNumber($d, 'inv', lseFirstNonEmpty((string)($d['settings']['invPrefix'] ?? ''), 'INV-'));
-        $o['invoiceDate'] = $o['date'];
-    }
-    $dueIn = trim((string)($in['dueDate'] ?? ''));
-    if ($dueIn !== '') {
-        $o['dueDate'] = $dueIn;
-    } elseif (empty($o['dueDate']) && $o['payMethod'] === 'credit' && (int)($d['settings']['creditDays'] ?? 0) > 0) {
-        $days = (int)$d['settings']['creditDays'];
-        $o['dueDate'] = date('Y-m-d', strtotime($o['date'] . " +{$days} days"));
     }
     refreshCod($o);
 
-    // Commit customer, points, code usage
-    if (($custIdx === null && trim($inPhone) !== '') || ($custIdx === null && trim((string)($in['cName'] ?? '')) !== '' && $o['channel'] !== 'shop')) {
-        $d['customers'][] = [
-            'id' => nextID($d, 'customer'),
+    // Commit customer record & loyalty points
+    if ($cust === null && trim((string)$o['cPhone']) !== '') {
+        $nid = nextID($d, 'customer');
+        $nc = [
+            'id' => $nid,
             'name' => $o['cName'],
             'phone' => $o['cPhone'],
             'phone2' => '',
@@ -1468,15 +1912,18 @@ function buildOrderAndCommit(array &$d, array $in, ?array $old, array $u): array
             'points' => 0.0,
             'created' => lseToday(),
         ];
+        $d['customers'][] = $nc;
+        $o['customerId'] = $nid;
+        $cust = $nc;
         $custIdx = count($d['customers']) - 1;
+    } elseif ($cust !== null) {
+        $o['customerId'] = (int)$cust['id'];
     }
-    if ($custIdx !== null) {
-        $o['customerId'] = (int)$d['customers'][$custIdx]['id'];
-    }
+
     if ($old !== null) {
-        $oci = customerIdxByID($d, (int)($old['customerId'] ?? 0));
-        if ($oci !== null) {
-            $d['customers'][$oci]['points'] = (float)($d['customers'][$oci]['points'] ?? 0) + (float)($old['pointsUsed'] ?? 0);
+        $oldCustIdx = customerIdxByID($d, (int)($old['customerId'] ?? 0));
+        if ($oldCustIdx !== null) {
+            $d['customers'][$oldCustIdx]['points'] = (float)($d['customers'][$oldCustIdx]['points'] ?? 0) + (float)($old['pointsUsed'] ?? 0);
         }
         if (!empty($old['code'])) {
             $dci = findCodeIdx($d, (string)$old['code']);
@@ -1485,8 +1932,8 @@ function buildOrderAndCommit(array &$d, array $in, ?array $old, array $u): array
             }
         }
     }
-    if ($custIdx !== null && $o['pointsUsed'] > 0) {
-        $d['customers'][$custIdx]['points'] = (float)($d['customers'][$custIdx]['points'] ?? 0) - $o['pointsUsed'];
+    if ($custIdx !== null && (float)$o['pointsUsed'] > 0) {
+        $d['customers'][$custIdx]['points'] = (float)($d['customers'][$custIdx]['points'] ?? 0) - (float)$o['pointsUsed'];
     }
     if (!empty($o['code'])) {
         $dci = findCodeIdx($d, (string)$o['code']);
@@ -1495,14 +1942,15 @@ function buildOrderAndCommit(array &$d, array $in, ?array $old, array $u): array
         }
     }
     awardPoints($d, $o);
+
     return $o;
 }
 
 function handleSaveOrder(array &$d, array $in, array $u): array {
     return runAtomic($d, function (array &$d) use ($in, $u): array {
         $id = (int)($in['id'] ?? 0);
-        $oldIdx = null;
         $old = null;
+        $oldIdx = null;
         if ($id !== 0) {
             $oldIdx = orderIdxByID($d, $id);
             if ($oldIdx === null) {
@@ -1525,104 +1973,110 @@ function handleSaveOrder(array &$d, array $in, array $u): array {
         } else {
             $d['orders'][] = $o;
         }
-        return ['id' => (int)$o['id'], 'no' => $o['no']];
+        return ['id' => $o['id'], 'no' => $o['no']];
     });
 }
 
 function handleOrderStatus(array &$d, array $in, array $u): void {
     runAtomic($d, function (array &$d) use ($in, $u): void {
         $vidx = reindexVidx($d);
-        $oi = orderIdxByID($d, (int)($in['id'] ?? 0));
+        $id = (int)($in['id'] ?? 0);
+        $oi = orderIdxByID($d, $id);
         if ($oi === null) {
             throw bad('Order not found');
         }
         $o = &$d['orders'][$oi];
         $admin = (($u['role'] ?? '') === 'admin');
-        $cur = !empty($o['cancelled']) ? 'cancelled' : (string)$o['status'];
-        $status = (string)($in['status'] ?? '');
-        $courierID = (int)($in['courierId'] ?? 0);
-        if ($status === $cur && $courierID === 0) {
+        $cur = (string)$o['status'];
+        if (!empty($o['cancelled'])) {
+            $cur = 'cancelled';
+        }
+        $newStatus = (string)($in['status'] ?? '');
+        $inCourId = (int)($in['courierId'] ?? 0);
+        if ($newStatus === $cur && $inCourId === 0) {
             throw bad("Order is already {$cur}");
         }
-        if ($status === 'cancelled') {
-            if ($cur === 'delivered' || $cur === 'returned') {
-                throw bad('A delivered order cannot be cancelled - record a return instead');
-            }
-            if (($o['codStatus'] ?? '') === 'remitted' || ((float)($o['paid'] ?? 0) > 0.005 && !$admin)) {
-                throw bad('This order has payments - ask the Owner/Admin to cancel it');
-            }
-            $reason = trim((string)($in['reason'] ?? ''));
-            if ($reason === '') {
-                throw bad('Enter a cancel reason');
-            }
-            restoreOrder($d, $vidx, $o, 'cancel', (string)$u['name']);
-            $o['cancelled'] = true;
-            $o['cancelReason'] = $reason;
-            $o['status'] = 'cancelled';
-            $ci = customerIdxByID($d, (int)($o['customerId'] ?? 0));
-            if ($ci !== null) {
-                $d['customers'][$ci]['points'] = (float)($d['customers'][$ci]['points'] ?? 0) + (float)($o['pointsUsed'] ?? 0);
-            }
-            if (!empty($o['code'])) {
-                $dci = findCodeIdx($d, (string)$o['code']);
-                if ($dci !== null && (int)$d['codes'][$dci]['used'] > 0) {
-                    $d['codes'][$dci]['used']--;
+        switch ($newStatus) {
+            case 'cancelled':
+                if ($cur === 'delivered' || $cur === 'returned') {
+                    throw bad('A delivered order cannot be cancelled - record a return instead');
                 }
-            }
-            $o['codAmount'] = 0.0;
-            $o['codStatus'] = '';
-        } elseif ($status === 'returned') {
-            if (!$admin) {
-                throw bad('Use Returns to record a return');
-            }
-            $o['status'] = 'returned';
-        } else {
-            if (!isset(LSE_STATUS_IDX[$status])) {
-                throw bad('Unknown status');
-            }
-            if ($cur === 'returned') {
-                throw bad('A returned order cannot be reopened');
-            }
-            if ($cur === 'cancelled') {
-                if (!$admin) {
-                    throw bad('Only the Owner/Admin can reopen a cancelled order');
+                if (($o['codStatus'] ?? '') === 'remitted' || ((float)($o['paid'] ?? 0) > 0.005 && !$admin)) {
+                    throw bad('This order has payments - ask the Owner/Admin to cancel it');
                 }
-                deductOrder($d, $vidx, $o, (string)$u['name']);
-                $o['cancelled'] = false;
-                $o['cancelReason'] = '';
+                $reason = trim((string)($in['reason'] ?? ''));
+                if ($reason === '') {
+                    throw bad('Enter a cancel reason');
+                }
+                restoreOrder($d, $vidx, $o, 'cancel', (string)$u['name']);
+                $o['cancelled'] = true;
+                $o['cancelReason'] = $reason;
+                $o['status'] = 'cancelled';
                 $ci = customerIdxByID($d, (int)($o['customerId'] ?? 0));
                 if ($ci !== null) {
-                    $d['customers'][$ci]['points'] = (float)($d['customers'][$ci]['points'] ?? 0) - (float)($o['pointsUsed'] ?? 0);
+                    $d['customers'][$ci]['points'] = (float)($d['customers'][$ci]['points'] ?? 0) + (float)($o['pointsUsed'] ?? 0);
                 }
                 if (!empty($o['code'])) {
                     $dci = findCodeIdx($d, (string)$o['code']);
-                    if ($dci !== null) {
-                        $d['codes'][$dci]['used'] = (int)($d['codes'][$dci]['used'] ?? 0) + 1;
+                    if ($dci !== null && (int)$d['codes'][$dci]['used'] > 0) {
+                        $d['codes'][$dci]['used']--;
                     }
                 }
-            } elseif (LSE_STATUS_IDX[$status] < LSE_STATUS_IDX[$cur] && !$admin) {
-                throw bad('Only the Owner/Admin can move an order backwards');
-            }
-            $o['status'] = $status;
-            if ($status === 'shipped' && (int)($o['courierId'] ?? 0) === 0 && $courierID === 0 && ($o['channel'] ?? '') !== 'shop') {
-                throw bad('Choose the courier / rider before marking as shipped');
-            }
-        }
-        if ($courierID !== 0) {
-            $c = null;
-            foreach ($d['couriers'] as $cr) {
-                if ((int)$cr['id'] === $courierID) {
-                    $c = $cr;
-                    break;
+                $o['codAmount'] = 0.0;
+                $o['codStatus'] = '';
+                break;
+            case 'returned':
+                if (!$admin) {
+                    throw bad('Use Returns to record a return');
                 }
+                $o['status'] = 'returned';
+                break;
+            default:
+                if (!isset(LSE_STATUS_IDX[$newStatus])) {
+                    throw bad('Unknown status');
+                }
+                if ($cur === 'returned') {
+                    throw bad('A returned order cannot be reopened');
+                }
+                if ($cur === 'cancelled') {
+                    if (!$admin) {
+                        throw bad('Only the Owner/Admin can reopen a cancelled order');
+                    }
+                    deductOrder($d, $vidx, $o, (string)$u['name']);
+                    $o['cancelled'] = false;
+                    $o['cancelReason'] = '';
+                    $ci = customerIdxByID($d, (int)($o['customerId'] ?? 0));
+                    if ($ci !== null) {
+                        $d['customers'][$ci]['points'] = (float)($d['customers'][$ci]['points'] ?? 0) - (float)($o['pointsUsed'] ?? 0);
+                    }
+                    if (!empty($o['code'])) {
+                        $dci = findCodeIdx($d, (string)$o['code']);
+                        if ($dci !== null) {
+                            $d['codes'][$dci]['used'] = (int)($d['codes'][$dci]['used'] ?? 0) + 1;
+                        }
+                    }
+                } elseif ((LSE_STATUS_IDX[$newStatus] ?? 0) < (LSE_STATUS_IDX[$cur] ?? 0) && !$admin) {
+                    throw bad('Only the Owner/Admin can move an order backwards');
+                }
+                $o['status'] = $newStatus;
+                if (($newStatus === 'shipped' || $newStatus === 'delivered') && empty($o['courierId']) && $inCourId === 0 && $newStatus === 'shipped' && ($o['channel'] ?? '') !== 'shop') {
+                    throw bad('Choose the courier / rider before marking as shipped');
+                }
+                break;
+        }
+
+        if ($inCourId !== 0) {
+            $cour = null;
+            foreach ($d['couriers'] as $c) {
+                if ((int)$c['id'] === $inCourId) { $cour = $c; break; }
             }
-            if ($c === null) {
+            if ($cour === null) {
                 throw bad('Courier not found');
             }
-            if (($o['codStatus'] ?? '') === 'remitted' && (int)$o['courierId'] !== $courierID) {
+            if (($o['codStatus'] ?? '') === 'remitted' && (int)$o['courierId'] !== $inCourId) {
                 throw bad('COD already remitted by another courier');
             }
-            $o['courierId'] = $courierID;
+            $o['courierId'] = $inCourId;
             $w = trim((string)($in['waybill'] ?? ''));
             if ($w !== '') {
                 $o['waybill'] = $w;
@@ -1630,23 +2084,21 @@ function handleOrderStatus(array &$d, array $in, array $u): void {
             $fee = (float)($in['courierFee'] ?? 0);
             if ($fee > 0) {
                 $o['courierFee'] = $fee;
-            } elseif ((float)($o['courierFee'] ?? 0) == 0.0) {
-                $o['courierFee'] = (float)($c['fee'] ?? 0);
+            } elseif (empty($o['courierFee'])) {
+                $o['courierFee'] = (float)($cour['fee'] ?? 0);
             }
         }
+
         $note = lseFirstNonEmpty((string)($in['reason'] ?? ''), (string)($in['note'] ?? ''));
         $o['history'][] = ['at' => lseNowStr(), 'status' => $o['status'], 'note' => $note, 'by' => (string)$u['name']];
-        if ($o['status'] === 'delivered' && empty($o['invoiceNo']) && empty($o['cancelled'])) {
-            $o['invoiceNo'] = nextNumber($d, 'inv', lseFirstNonEmpty((string)($d['settings']['invPrefix'] ?? ''), 'INV-'));
-            $o['invoiceDate'] = lseToday();
-        }
         refreshCod($o);
         awardPoints($d, $o);
     });
 }
 
 function handleOrderPayment(array &$d, array $in, array $u): void {
-    $oi = orderIdxByID($d, (int)($in['id'] ?? 0));
+    $id = (int)($in['id'] ?? 0);
+    $oi = orderIdxByID($d, $id);
     if ($oi === null) {
         throw bad('Order not found');
     }
@@ -1674,23 +2126,6 @@ function handleOrderPayment(array &$d, array $in, array $u): void {
     ];
     $o['paid'] = lseRound2((float)$o['paid'] + $amt);
     refreshCod($o);
-}
-
-function handleIssueInvoice(array &$d, array $in, array $u): array {
-    $oi = orderIdxByID($d, (int)($in['id'] ?? 0));
-    if ($oi === null) {
-        throw bad('Order not found');
-    }
-    $o = &$d['orders'][$oi];
-    if (!empty($o['cancelled'])) {
-        throw bad('Cannot issue an invoice for a cancelled order');
-    }
-    if (empty($o['invoiceNo'])) {
-        $o['invoiceNo'] = nextNumber($d, 'inv', lseFirstNonEmpty((string)($d['settings']['invPrefix'] ?? ''), 'INV-'));
-        $o['invoiceDate'] = lseToday();
-        $o['history'][] = ['at' => lseNowStr(), 'status' => $o['status'], 'note' => 'Invoice ' . $o['invoiceNo'] . ' issued', 'by' => (string)$u['name']];
-    }
-    return ['invoiceNo' => (string)$o['invoiceNo'], 'invoiceDate' => (string)$o['invoiceDate']];
 }
 
 function handleDeleteOrder(array &$d, array $in, array $u): void {
@@ -2053,31 +2488,6 @@ function handleSaveAd(array &$d, array $in): void {
     ]);
 }
 
-function handleSaveExpense(array &$d, array $in, array $u): void {
-    $title = trim((string)($in['title'] ?? ''));
-    if ($title === '') {
-        throw bad('Enter expense description');
-    }
-    $amt = (float)($in['amount'] ?? 0);
-    if ($amt <= 0) {
-        throw bad('Enter the expense amount');
-    }
-    $id = (int)($in['id'] ?? 0);
-    if ($id === 0) {
-        $id = nextID($d, 'expense');
-    }
-    upsertByID($d['expenses'], $id, [
-        'id' => $id,
-        'date' => lseFirstNonEmpty((string)($in['date'] ?? ''), lseToday()),
-        'category' => lseFirstNonEmpty((string)($in['category'] ?? ''), 'Other'),
-        'title' => $title,
-        'amount' => $amt,
-        'method' => lseValidMethod((string)($in['method'] ?? 'cash')),
-        'note' => (string)($in['note'] ?? ''),
-        'by' => (string)$u['name'],
-    ]);
-}
-
 function handleSaveCode(array &$d, array $in): void {
     $code = strtoupper(trim((string)($in['code'] ?? '')));
     if ($code === '' || str_contains($code, ' ')) {
@@ -2127,18 +2537,11 @@ function handleSaveSettings(array &$d, array $in): void {
     $ls = trim((string)($st['labelSize'] ?? 'A6'));
     if (in_array($ls, ['A6', 'A5', '4x6', '100x100', '80x50', '58x40', '50x25', '40x30', '38x25'], true)) {
         $st['labelSize'] = $ls;
-    } elseif (preg_match('/^(\d{2,3})x(\d{2,3})$/i', $ls, $m) && (int)$m[1] >= 25 && (int)$m[1] <= 250 && (int)$m[2] >= 15 && (int)$m[2] <= 300) {
-        $st['labelSize'] = ((int)$m[1]) . 'x' . ((int)$m[2]);
     } else {
         $st['labelSize'] = 'A6';
     }
     $st['defaultLang'] = (($st['defaultLang'] ?? '') === 'si') ? 'si' : 'en';
-    $st['orderPrefix'] = lseFirstNonEmpty((string)($st['orderPrefix'] ?? ''), 'ORD-');
-    $st['poPrefix'] = lseFirstNonEmpty((string)($st['poPrefix'] ?? ''), 'PO-');
-    $st['grnPrefix'] = lseFirstNonEmpty((string)($st['grnPrefix'] ?? ''), 'GRN-');
-    $st['invPrefix'] = lseFirstNonEmpty((string)($st['invPrefix'] ?? ''), 'INV-');
-    $st['quoPrefix'] = lseFirstNonEmpty((string)($st['quoPrefix'] ?? ''), 'QUO-');
-    $st['creditDays'] = max(0, (int)($st['creditDays'] ?? 14));
+    $st['orderPrefix'] = strtoupper(lseFirstNonEmpty((string)($st['orderPrefix'] ?? ''), 'ORD-'));
     $st['vatRate'] = (float)($st['vatRate'] ?? 0);
     if ($st['vatRate'] < 0 || $st['vatRate'] > 100) {
         throw bad('VAT rate must be between 0 and 100');
@@ -2178,12 +2581,12 @@ function handleSaveSettings(array &$d, array $in): void {
         }
         $chs[$i] = ['key' => $key, 'name' => $name, 'commission' => $comm, 'fixedFee' => $fixed];
     }
-    foreach ($d['orders'] as $o) {
-        if (empty($keys[(string)$o['channel']])) {
-            throw bad('Channel "' . $o['channel'] . '" is used by existing orders and cannot be removed');
-        }
-    }
     $st['channels'] = $chs;
+    if (isset($in['expenseCats']) && is_array($in['expenseCats'])) {
+        $st['expenseCats'] = array_values(array_filter(array_map('trim', $in['expenseCats'])));
+    }
+    $st['openingCash'] = (float)($in['openingCash'] ?? $st['openingCash'] ?? 0);
+    $st['openingBank'] = (float)($in['openingBank'] ?? $st['openingBank'] ?? 0);
     $d['settings'] = $st;
 }
 
@@ -2194,7 +2597,10 @@ function handleSaveUser(array &$d, array $in): void {
     if ($login === '' || $name === '') {
         throw bad('Name and username are required');
     }
-    $role = (($in['role'] ?? '') === 'admin') ? 'admin' : 'sales';
+    $role = (string)($in['role'] ?? 'sales');
+    if (!in_array($role, ['admin', 'sales', 'warehouse', 'accounts'], true)) {
+        $role = 'sales';
+    }
     $active = !empty($in['active']);
     foreach ($d['users'] as $x) {
         if ((int)$x['id'] !== $id && strcasecmp((string)$x['login'], $login) === 0) {
@@ -2253,180 +2659,4 @@ function handleSaveUser(array &$d, array $in): void {
         $d['users'][$targetIdx]['salt'] = $salt;
         $d['users'][$targetIdx]['hash'] = lseHashPw($pw, $salt);
     }
-}
-
-function handleSaveQuotation(array &$d, array $in, array $u): array {
-    $vidx = reindexVidx($d);
-    $linesIn = is_array($in['lines'] ?? null) ? array_values($in['lines']) : [];
-    if (count($linesIn) === 0) {
-        throw bad('Add at least one item to the quotation');
-    }
-    $ch = (string)($in['channel'] ?? '');
-    if (!channelKnown($d, $ch)) {
-        if (!empty($d['settings']['channels'][0]['key'])) {
-            $ch = (string)$d['settings']['channels'][0]['key'];
-        } else {
-            throw bad('Choose a sales channel');
-        }
-    }
-    $loc = (int)($in['locId'] ?? 0);
-    if ($loc === 0 && count($d['locations']) > 0) {
-        $loc = (int)$d['locations'][0]['id'];
-    }
-    if (locByID($d, $loc) === null) {
-        throw bad('Choose a warehouse / location');
-    }
-    $ship = (float)($in['shipping'] ?? 0);
-    if ($ship < 0) {
-        throw bad('Shipping cannot be negative');
-    }
-    $id = (int)($in['id'] ?? 0);
-    $old = null;
-    if ($id !== 0) {
-        $qi = quotationIdxByID($d, $id);
-        if ($qi === null) {
-            throw bad('Quotation not found');
-        }
-        $old = $d['quotations'][$qi];
-        if (($old['status'] ?? '') === 'converted') {
-            throw bad('This quotation is already converted to an order');
-        }
-    }
-    $custIdx = null;
-    $inCustID = (int)($in['customerId'] ?? 0);
-    $inPhone = (string)($in['cPhone'] ?? '');
-    if ($inCustID !== 0) {
-        $custIdx = customerIdxByID($d, $inCustID);
-        if ($custIdx === null) {
-            throw bad('Customer not found');
-        }
-    } else {
-        $custIdx = customerIdxByPhone($d, $inPhone);
-    }
-    $cust = $custIdx !== null ? $d['customers'][$custIdx] : null;
-    $name = trim((string)($in['cName'] ?? ''));
-    if ($cust !== null) {
-        $name = lseFirstNonEmpty($name, (string)$cust['name']);
-    }
-    if ($name === '') {
-        throw bad('Customer name is required');
-    }
-    $cPhone = lseFirstNonEmpty(trim($inPhone), $cust ? (string)($cust['phone'] ?? '') : '');
-    $cAddress = lseFirstNonEmpty(trim((string)($in['cAddress'] ?? '')), $cust ? (string)($cust['address'] ?? '') : '');
-    $cCity = lseFirstNonEmpty(trim((string)($in['cCity'] ?? '')), $cust ? (string)($cust['city'] ?? '') : '');
-
-    $lines = [];
-    foreach ($linesIn as $l) {
-        $vid = (int)($l['variantId'] ?? 0);
-        if (!isset($vidx[$vid])) {
-            throw bad('An item on this quotation no longer exists');
-        }
-        [$pi, $vi] = $vidx[$vid];
-        $p = $d['products'][$pi];
-        $v = $p['variants'][$vi];
-        $w = (int)($l['warranty'] ?? 0);
-        if ($w === 0) {
-            $w = (int)($p['warrantyMonths'] ?? 0);
-        }
-        $lines[] = [
-            'variantId' => $vid, 'name' => $p['name'], 'sku' => $v['sku'], 'attrs' => $v['attrs'] ?? '',
-            'qty' => (int)($l['qty'] ?? 0), 'price' => (float)($l['price'] ?? 0),
-            'discount' => (float)($l['discount'] ?? 0), 'cost' => unitCostOf($d, $vidx, $vid), 'warranty' => $w,
-        ];
-    }
-    $tmp = [
-        'no' => '', 'lines' => $lines, 'code' => trim((string)($in['code'] ?? '')),
-        'manualDisc' => (float)($in['manualDisc'] ?? 0), 'pointsUsed' => 0.0, 'shipping' => $ship, 'channel' => $ch,
-    ];
-    computeOrder($d, $tmp);
-
-    $st = in_array($in['status'] ?? '', ['sent', 'accepted', 'declined'], true) ? $in['status'] : 'draft';
-    $q = [
-        'id' => $old !== null ? (int)$old['id'] : nextID($d, 'quotation'),
-        'no' => $old !== null ? (string)$old['no'] : nextNumber($d, 'quo', lseFirstNonEmpty((string)($d['settings']['quoPrefix'] ?? ''), 'QUO-')),
-        'date' => lseFirstNonEmpty((string)($in['date'] ?? ''), lseToday()),
-        'validUntil' => (string)($in['validUntil'] ?? ''),
-        'channel' => $ch,
-        'customerId' => $cust ? (int)$cust['id'] : 0,
-        'cName' => $name,
-        'cPhone' => $cPhone,
-        'cAddress' => $cAddress,
-        'cCity' => $cCity,
-        'locId' => $loc,
-        'lines' => $lines,
-        'subtotal' => $tmp['subtotal'],
-        'code' => $tmp['code'],
-        'codeDisc' => $tmp['codeDisc'],
-        'manualDisc' => $tmp['manualDisc'],
-        'vat' => $tmp['vat'],
-        'shipping' => $ship,
-        'total' => $tmp['total'],
-        'status' => $st,
-        'orderId' => 0,
-        'orderNo' => '',
-        'notes' => (string)($in['notes'] ?? ''),
-        'by' => $old !== null ? (string)$old['by'] : (string)$u['name'],
-        'created' => $old !== null ? (string)$old['created'] : lseNowStr(),
-    ];
-    upsertByID($d['quotations'], $q['id'], $q);
-    return ['id' => $q['id'], 'no' => $q['no']];
-}
-
-function handleQuotationStatus(array &$d, array $in): void {
-    $qi = quotationIdxByID($d, (int)($in['id'] ?? 0));
-    if ($qi === null) {
-        throw bad('Quotation not found');
-    }
-    if (($d['quotations'][$qi]['status'] ?? '') === 'converted') {
-        throw bad('This quotation is already converted to an order');
-    }
-    $st = (string)($in['status'] ?? '');
-    if (!in_array($st, ['draft', 'sent', 'accepted', 'declined'], true)) {
-        throw bad('Invalid quotation status');
-    }
-    $d['quotations'][$qi]['status'] = $st;
-}
-
-function handleConvertQuotation(array &$d, array $in, array $u): array {
-    return runAtomic($d, function (array &$d) use ($in, $u): array {
-        $qi = quotationIdxByID($d, (int)($in['id'] ?? 0));
-        if ($qi === null) {
-            throw bad('Quotation not found');
-        }
-        $q = $d['quotations'][$qi];
-        if (($q['status'] ?? '') === 'converted') {
-            throw bad('This quotation is already converted to order ' . ($q['orderNo'] ?? ''));
-        }
-        if (($q['status'] ?? '') === 'declined') {
-            throw bad('Cannot convert a declined quotation');
-        }
-        $oi = [
-            'date' => lseToday(), 'channel' => $q['channel'], 'channelRef' => $q['no'],
-            'customerId' => $q['customerId'], 'cName' => $q['cName'], 'cPhone' => $q['cPhone'],
-            'cAddress' => $q['cAddress'], 'cCity' => $q['cCity'], 'locId' => $q['locId'],
-            'lines' => $q['lines'], 'code' => $q['code'], 'manualDisc' => $q['manualDisc'],
-            'shipping' => $q['shipping'], 'payMethod' => lseFirstNonEmpty((string)($in['payMethod'] ?? ''), 'credit'),
-            'paid' => (float)($in['paid'] ?? 0), 'status' => lseFirstNonEmpty((string)($in['status'] ?? ''), 'confirmed'),
-            'dueDate' => (string)($in['dueDate'] ?? ''), 'notes' => $q['notes'],
-            'force' => true, 'issueInvoice' => !empty($in['issueInvoice']),
-        ];
-        $o = buildOrderAndCommit($d, $oi, null, $u);
-        $d['orders'][] = $o;
-        $d['quotations'][$qi]['status'] = 'converted';
-        $d['quotations'][$qi]['orderId'] = (int)$o['id'];
-        $d['quotations'][$qi]['orderNo'] = (string)$o['no'];
-        return ['id' => (int)$o['id'], 'no' => (string)$o['no'], 'invoiceNo' => (string)($o['invoiceNo'] ?? '')];
-    });
-}
-
-function handleDeleteQuotation(array &$d, array $in): void {
-    $id = (int)($in['id'] ?? 0);
-    $qi = quotationIdxByID($d, $id);
-    if ($qi === null) {
-        throw bad('Quotation not found');
-    }
-    if (($d['quotations'][$qi]['status'] ?? '') === 'converted') {
-        throw bad('Cannot delete a converted quotation');
-    }
-    removeByID($d['quotations'], $id);
 }

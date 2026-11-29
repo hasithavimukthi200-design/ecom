@@ -35,21 +35,15 @@ type Settings struct {
 	LoyaltyEarnPer float64            `json:"loyaltyEarnPer"` // Rs spent per 1 point (0 = off)
 	LoyaltyValue   float64            `json:"loyaltyValue"`   // Rs value of 1 point
 	OrderPrefix    string             `json:"orderPrefix"`
-	PoPrefix       string             `json:"poPrefix"`
-	GrnPrefix      string             `json:"grnPrefix"`
-	InvPrefix      string             `json:"invPrefix"`
-	QuoPrefix      string             `json:"quoPrefix"`
-	CreditDays     int                `json:"creditDays"`
 	Channels       []Channel          `json:"channels"`
 	WaConfirm      string             `json:"waConfirm"`
-	WaPacked       string             `json:"waPacked"`
 	WaShipped      string             `json:"waShipped"`
-	WaDelivered    string             `json:"waDelivered"`
 	WaConfirmSi    string             `json:"waConfirmSi"`
-	WaPackedSi     string             `json:"waPackedSi"`
 	WaShippedSi    string             `json:"waShippedSi"`
-	WaDeliveredSi  string             `json:"waDeliveredSi"`
 	Statuses       map[string]string  `json:"-"`
+	ExpenseCats    []string           `json:"expenseCats"`
+	OpeningCash    float64            `json:"openingCash"`
+	OpeningBank    float64            `json:"openingBank"`
 	Extra          map[string]float64 `json:"extra,omitempty"`
 }
 
@@ -111,11 +105,19 @@ type Customer struct {
 }
 
 type Supplier struct {
-	ID      int    `json:"id"`
-	Name    string `json:"name"`
-	Phone   string `json:"phone"`
-	Address string `json:"address"`
-	Notes   string `json:"notes"`
+	ID        int     `json:"id"`
+	Code      string  `json:"code"`
+	Name      string  `json:"name"`
+	Contact   string  `json:"contact"`
+	Phone     string  `json:"phone"`
+	Email     string  `json:"email"`
+	Address   string  `json:"address"`
+	VatNo     string  `json:"vatNo"`
+	TermsDays int     `json:"termsDays"` // credit period
+	Bank      string  `json:"bank"`
+	Opening   float64 `json:"opening"` // opening payable balance
+	Inactive  bool    `json:"inactive"`
+	Notes     string  `json:"notes"`
 }
 
 type Courier struct {
@@ -171,9 +173,6 @@ type History struct {
 type Order struct {
 	ID            int         `json:"id"`
 	No            string      `json:"no"`
-	InvoiceNo     string      `json:"invoiceNo"`
-	InvoiceDate   string      `json:"invoiceDate"`
-	DueDate       string      `json:"dueDate"`
 	Date          string      `json:"date"`
 	Created       string      `json:"created"`
 	Channel       string      `json:"channel"`
@@ -269,34 +268,6 @@ type Move struct {
 	By        string  `json:"by"`
 }
 
-type POLine struct {
-	VariantID   int     `json:"variantId"`
-	Name        string  `json:"name"`
-	SKU         string  `json:"sku"`
-	Attrs       string  `json:"attrs"`
-	Qty         int     `json:"qty"`
-	ReceivedQty int     `json:"receivedQty"`
-	Cost        float64 `json:"cost"`
-}
-
-type PurchaseOrder struct {
-	ID         int      `json:"id"`
-	No         string   `json:"no"`
-	Date       string   `json:"date"`
-	Expected   string   `json:"expected"`
-	SupplierID int      `json:"supplierId"`
-	LocID      int      `json:"locId"`
-	Lines      []POLine `json:"lines"`
-	Subtotal   float64  `json:"subtotal"`
-	Discount   float64  `json:"discount"`
-	Shipping   float64  `json:"shipping"`
-	Total      float64  `json:"total"`
-	Status     string   `json:"status"` // draft / ordered / partial / received / cancelled
-	Notes      string   `json:"notes"`
-	By         string   `json:"by"`
-	Created    string   `json:"created"`
-}
-
 type PurchaseLine struct {
 	VariantID int     `json:"variantId"`
 	Qty       int     `json:"qty"`
@@ -305,59 +276,19 @@ type PurchaseLine struct {
 }
 
 type Purchase struct {
-	ID          int            `json:"id"`
-	No          string         `json:"no"`
-	PoID        int            `json:"poId"`
-	PoNo        string         `json:"poNo"`
-	SupplierInv string         `json:"supplierInv"`
-	Date        string         `json:"date"`
-	SupplierID  int            `json:"supplierId"`
-	LocID       int            `json:"locId"`
-	Lines       []PurchaseLine `json:"lines"`
-	Total       float64        `json:"total"`
-	Paid        float64        `json:"paid"`
-	Payments    []Payment      `json:"payments"`
-	Note        string         `json:"note"`
-	By          string         `json:"by"`
-}
-
-type Quotation struct {
-	ID         int         `json:"id"`
-	No         string      `json:"no"`
-	Date       string      `json:"date"`
-	ValidUntil string      `json:"validUntil"`
-	Channel    string      `json:"channel"`
-	CustomerID int         `json:"customerId"`
-	CName      string      `json:"cName"`
-	CPhone     string      `json:"cPhone"`
-	CAddress   string      `json:"cAddress"`
-	CCity      string      `json:"cCity"`
-	LocID      int         `json:"locId"`
-	Lines      []OrderLine `json:"lines"`
-	Subtotal   float64     `json:"subtotal"`
-	Code       string      `json:"code"`
-	CodeDisc   float64     `json:"codeDisc"`
-	ManualDisc float64     `json:"manualDisc"`
-	Vat        float64     `json:"vat"`
-	Shipping   float64     `json:"shipping"`
-	Total      float64     `json:"total"`
-	Status     string      `json:"status"` // draft / sent / accepted / converted / declined
-	OrderID    int         `json:"orderId"`
-	OrderNo    string      `json:"orderNo"`
-	Notes      string      `json:"notes"`
-	By         string      `json:"by"`
-	Created    string      `json:"created"`
-}
-
-type Expense struct {
-	ID       int     `json:"id"`
-	Date     string  `json:"date"`
-	Category string  `json:"category"`
-	Title    string  `json:"title"`
-	Amount   float64 `json:"amount"`
-	Method   string  `json:"method"`
-	Note     string  `json:"note"`
-	By       string  `json:"by"`
+	ID         int            `json:"id"`
+	No         string         `json:"no"`
+	Date       string         `json:"date"`
+	SupplierID int            `json:"supplierId"`
+	LocID      int            `json:"locId"`
+	Lines      []PurchaseLine `json:"lines"`
+	Total      float64        `json:"total"`
+	Note       string         `json:"note"`
+	By         string         `json:"by"`
+	POID       int            `json:"poId"`
+	InvNo      string         `json:"invNo"`
+	DueDate    string         `json:"dueDate"`
+	Voided     bool           `json:"voided"`
 }
 
 type User struct {
@@ -373,26 +304,29 @@ type User struct {
 }
 
 type Data struct {
-	Version   int            `json:"version"`
-	Settings  Settings       `json:"settings"`
-	Seq       map[string]int `json:"seq"`
-	Locations []Location     `json:"locations"`
-	Products  []Product      `json:"products"`
-	Stock     map[string]int `json:"stock"` // "variantId:locId"
-	Customers []Customer     `json:"customers"`
-	Suppliers []Supplier     `json:"suppliers"`
-	Couriers  []Courier      `json:"couriers"`
-	Codes     []DiscountCode `json:"codes"`
-	Orders    []Order        `json:"orders"`
-	Returns   []Return       `json:"returns"`
-	Remits    []Remit        `json:"remits"`
-	Ads       []Ad           `json:"ads"`
-	Moves          []Move          `json:"moves"`
-	PurchaseOrders []PurchaseOrder `json:"purchaseOrders"`
-	Purchases      []Purchase      `json:"purchases"`
-	Quotations     []Quotation     `json:"quotations"`
-	Expenses       []Expense       `json:"expenses"`
-	Users          []User          `json:"users"`
+	Version   int               `json:"version"`
+	Settings  Settings          `json:"settings"`
+	Seq       map[string]int    `json:"seq"`
+	Locations []Location        `json:"locations"`
+	Products  []Product         `json:"products"`
+	Stock     map[string]int    `json:"stock"` // "variantId:locId"
+	Customers []Customer        `json:"customers"`
+	Suppliers []Supplier        `json:"suppliers"`
+	Couriers  []Courier         `json:"couriers"`
+	Codes     []DiscountCode    `json:"codes"`
+	Orders    []Order           `json:"orders"`
+	Returns   []Return          `json:"returns"`
+	Remits    []Remit           `json:"remits"`
+	Ads       []Ad              `json:"ads"`
+	Moves     []Move            `json:"moves"`
+	Purchases []Purchase        `json:"purchases"`
+	Users     []User            `json:"users"`
+	POs       []PurchaseOrder   `json:"pos"`
+	SupPays   []SupplierPayment `json:"supPays"`
+	PReturns  []PurchaseReturn  `json:"pReturns"`
+	Expenses  []Expense         `json:"expenses"`
+	Takes     []StockTake       `json:"takes"`
+	Audit     []AuditEntry      `json:"audit"`
 }
 
 type vref struct {
@@ -413,20 +347,17 @@ func defaultSettings() Settings {
 	return Settings{
 		BusinessName: "My Online Store", Currency: "Rs.", VatRate: 18, InvTitle: "INVOICE",
 		ThermalWidth: 80, LabelSize: "A6", DefaultLang: "en", WarrantyMonths: 0,
-		OrderPrefix: "ORD-", PoPrefix: "PO-", GrnPrefix: "GRN-", InvPrefix: "INV-", QuoPrefix: "QUO-", CreditDays: 14, LoyaltyEarnPer: 0, LoyaltyValue: 1,
-		InvFooter: "Thank you for your order!",
+		OrderPrefix: "ORD-", LoyaltyEarnPer: 0, LoyaltyValue: 1,
+		InvFooter:   "Thank you for your order!",
+		ExpenseCats: []string{"Rent", "Salaries", "Utilities", "Packaging", "Transport", "Software / Internet", "Repairs", "Taxes & fees", "Other"},
 		Channels: []Channel{
 			{"website", "Website", 0, 0}, {"facebook", "Facebook", 0, 0}, {"instagram", "Instagram", 0, 0},
 			{"whatsapp", "WhatsApp", 0, 0}, {"daraz", "Daraz", 8, 0}, {"shop", "Shop / Walk-in", 0, 0}, {"other", "Other", 0, 0},
 		},
-		WaConfirm:     "Hello {name}, your order {order} is confirmed. Total: {total}. Thank you for shopping with {business}!",
-		WaPacked:      "Hello {name}, your order {order} is packed and ready for dispatch from {business}.",
-		WaShipped:     "Hello {name}, your order {order} has been shipped via {courier}. Tracking/Waybill: {waybill}. {cod}",
-		WaDelivered:   "Hello {name}, your order {order} has been delivered. Thank you for shopping with {business}!",
-		WaConfirmSi:   "ආයුබෝවන් {name}, ඔබගේ ඇණවුම {order} තහවුරු කළා. මුළු මුදල {total}. {business} වෙතින් ගත්තාට ස්තූතියි!",
-		WaPackedSi:    "ආයුබෝවන් {name}, ඔබගේ ඇණවුම {order} ඇසුරුම් කර යැවීමට සූදානම්. ({business})",
-		WaShippedSi:   "ආයුබෝවන් {name}, ඔබගේ ඇණවුම {order} {courier} මගින් යවා ඇත. Waybill: {waybill}. {cod}",
-		WaDeliveredSi: "ආයුබෝවන් {name}, ඔබගේ ඇණවුම {order} සාර්ථකව බාර දී ඇත. {business} සමඟ රැඳී සිටියාට ස්තූතියි!",
+		WaConfirm:   "Hello {name}, your order {order} is confirmed. Total: {total}. Thank you for shopping with {business}!",
+		WaShipped:   "Hello {name}, your order {order} has been shipped via {courier}. Tracking/Waybill: {waybill}. {cod}",
+		WaConfirmSi: "ආයුබෝවන් {name}, ඔබගේ ඇණවුම {order} තහවුරු කළා. මුළු මුදල {total}. {business} වෙතින් ගත්තාට ස්තූතියි!",
+		WaShippedSi: "ආයුබෝවන් {name}, ඔබගේ ඇණවුම {order} {courier} මගින් යවා ඇත. Waybill: {waybill}. {cod}",
 	}
 }
 
@@ -457,65 +388,8 @@ func NewStore(dir string) (*Store, error) {
 	if s.D.Stock == nil {
 		s.D.Stock = map[string]int{}
 	}
-	if s.D.Settings.OrderPrefix == "" {
-		s.D.Settings.OrderPrefix = "ORD-"
-	}
-	if s.D.Settings.PoPrefix == "" {
-		s.D.Settings.PoPrefix = "PO-"
-	}
-	if s.D.Settings.GrnPrefix == "" {
-		s.D.Settings.GrnPrefix = "GRN-"
-	}
-	if s.D.Settings.InvPrefix == "" {
-		s.D.Settings.InvPrefix = "INV-"
-	}
-	if s.D.Settings.QuoPrefix == "" {
-		s.D.Settings.QuoPrefix = "QUO-"
-	}
-	if s.D.Settings.CreditDays == 0 && len(s.D.Users) == 0 {
-		s.D.Settings.CreditDays = 14
-	}
-	if s.D.Settings.WaPacked == "" {
-		s.D.Settings.WaPacked = defaultSettings().WaPacked
-	}
-	if s.D.Settings.WaDelivered == "" {
-		s.D.Settings.WaDelivered = defaultSettings().WaDelivered
-	}
-	if s.D.Settings.WaPackedSi == "" {
-		s.D.Settings.WaPackedSi = defaultSettings().WaPackedSi
-	}
-	if s.D.Settings.WaDeliveredSi == "" {
-		s.D.Settings.WaDeliveredSi = defaultSettings().WaDeliveredSi
-	}
 	s.reindex()
 	return s, nil
-}
-
-func (s *Store) poByID(id int) *PurchaseOrder {
-	for i := range s.D.PurchaseOrders {
-		if s.D.PurchaseOrders[i].ID == id {
-			return &s.D.PurchaseOrders[i]
-		}
-	}
-	return nil
-}
-
-func (s *Store) purchaseByID(id int) *Purchase {
-	for i := range s.D.Purchases {
-		if s.D.Purchases[i].ID == id {
-			return &s.D.Purchases[i]
-		}
-	}
-	return nil
-}
-
-func (s *Store) quotationByID(id int) *Quotation {
-	for i := range s.D.Quotations {
-		if s.D.Quotations[i].ID == id {
-			return &s.D.Quotations[i]
-		}
-	}
-	return nil
 }
 
 func (s *Store) reindex() {

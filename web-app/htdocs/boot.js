@@ -4,9 +4,9 @@ async function bootLogin() {
   let b;
   try { b = await api('GET', '/api/boot'); } catch (e) { $('#app').innerHTML = `<div class="login"><div class="card">${esc(e.message)}</div></div>`; return; }
   if (!localStorage.getItem('lse_lang') && b.lang) { LANG = b.lang; }
-  const logo = b.logo ? `<img src="${esc(b.logo)}" alt="">` : 'L';
+  const logo = `<img src="logo.jpg" alt="">`;
   const setup = b.needSetup;
-  $('#app').innerHTML = `<div class="login"><div class="card"><div class="logo">${logo}</div><h1 style="text-align:center;font-size:20px;letter-spacing:.5px">LUMIERE SOFT <span style="color:var(--pri)">Ecom</span></h1>
+  $('#app').innerHTML = `<div class="login"><div class="card"><div class="logo">${logo}</div><h1 style="text-align:center;font-size:20px;letter-spacing:.5px">LUMISOFT <span style="color:var(--pri)">ECOM</span></h1>
     <p class="muted" style="text-align:center;margin:4px 0 18px">${setup ? t('Welcome! Create the Owner / Admin account to begin.') : esc(b.business)}</p>
     <form id="lf">${setup ? fld('Business name', '<input name="business" placeholder="My Online Store">') + fld('Your name', '<input name="name">') : ''}
       ${fld('Username', '<input name="login" autocomplete="username" required>')}${fld('Password', '<input name="password" type="password" autocomplete="current-password" required>')}

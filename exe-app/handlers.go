@@ -83,6 +83,8 @@ func (a *App) saveProduct(w http.ResponseWriter, r *http.Request, u *User) (any,
 	if in.Kind != "digital" && in.Kind != "service" {
 		in.Kind = "physical"
 	}
+	in.DigitalLink = strings.TrimSpace(in.DigitalLink)
+	in.DigitalNote = strings.TrimSpace(in.DigitalNote)
 	if len(in.Variants) == 0 {
 		return nil, bad("Add at least one variant (even if it is just one size/colour)")
 	}
@@ -158,6 +160,7 @@ func (a *App) saveProduct(w http.ResponseWriter, r *http.Request, u *User) (any,
 		if v.Price < 0 || v.Cost < 0 || v.Reorder < 0 {
 			return nil, bad("Price, cost and reorder level cannot be negative")
 		}
+		v.DigitalLink = strings.TrimSpace(v.DigitalLink)
 		v.SKU = strings.TrimSpace(v.SKU)
 		if v.SKU == "" {
 			v.SKU = fmt.Sprintf("SKU-%05d", v.ID)
@@ -424,6 +427,7 @@ type OrderIn struct {
 	LocID      int         `json:"locId"`
 	Lines      []OrderLine `json:"lines"`
 	Code       string      `json:"code"`
+	PromoID    int         `json:"promoId"`
 	ManualDisc float64     `json:"manualDisc"`
 	PointsUsed float64     `json:"pointsUsed"`
 	Shipping   float64     `json:"shipping"`
@@ -435,6 +439,7 @@ type OrderIn struct {
 	CourierFee float64     `json:"courierFee"`
 	Notes      string      `json:"notes"`
 	Force      bool        `json:"force"`
+	InboxID    int         `json:"inboxId"`
 }
 
 func (s *Store) channelKnown(k string) bool {
@@ -514,6 +519,10 @@ func (a *App) buildOrder(in *OrderIn, old *Order, u *User) (*Order, func(), erro
 	o.Channel, o.ChannelRef = in.Channel, strings.TrimSpace(in.ChannelRef)
 	o.LocID = loc
 	o.Code = strings.TrimSpace(in.Code)
+	o.PromoID = in.PromoID
+	if in.PromoID != 0 && !s.D.Settings.PromoActive && (old == nil || old.PromoID != in.PromoID) {
+		return nil, nil, bad("Activate Promotion mode before applying a promotion discount")
+	}
 	o.ManualDisc = in.ManualDisc
 	o.PointsUsed = in.PointsUsed
 	o.Shipping = in.Shipping
@@ -536,7 +545,9 @@ func (a *App) buildOrder(in *OrderIn, old *Order, u *User) (*Order, func(), erro
 		if w == 0 {
 			w = ref.P.WarrantyMonths
 		}
-		o.Lines = append(o.Lines, OrderLine{VariantID: l.VariantID, Name: ref.P.Name, SKU: ref.V.SKU, Attrs: ref.V.Attrs, Qty: l.Qty, Price: l.Price, Discount: l.Discount, Cost: s.unitCost(l.VariantID), Warranty: w})
+		dlink := firstNonEmpty(l.DigitalLink, ref.V.DigitalLink, ref.P.DigitalLink)
+		dnote := firstNonEmpty(l.DigitalNote, ref.P.DigitalNote)
+		o.Lines = append(o.Lines, OrderLine{VariantID: l.VariantID, Name: ref.P.Name, SKU: ref.V.SKU, Attrs: ref.V.Attrs, Kind: ref.P.Kind, DigitalLink: dlink, DigitalNote: dnote, Qty: l.Qty, Price: l.Price, Discount: l.Discount, Cost: s.unitCost(l.VariantID), Warranty: w})
 	}
 	// customer
 	var cust *Customer
@@ -697,6 +708,16 @@ func (a *App) saveOrder(w http.ResponseWriter, r *http.Request, u *User) (any, e
 		} else {
 			s.D.Orders = append(s.D.Orders, *o)
 			result = &s.D.Orders[len(s.D.Orders)-1]
+			if in.InboxID != 0 {
+				for i := range s.D.SocialInbox {
+					if s.D.SocialInbox[i].ID == in.InboxID {
+						s.D.SocialInbox[i].Status = "converted"
+						s.D.SocialInbox[i].OrderID = result.ID
+						s.D.SocialInbox[i].OrderNo = result.No
+						break
+					}
+				}
+			}
 		}
 		return nil
 	})
@@ -1272,6 +1293,109 @@ func (a *App) deleteCode(w http.ResponseWriter, r *http.Request, u *User) (any, 
 	return nil, nil
 }
 
+// ---------- promotions & social ----------
+
+func (a *App) togglePromotion(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
+	var in struct {
+		Active bool   `json:"active"`
+		Title  string `json:"title"`
+	}
+	if err := dec(r, &in); err != nil {
+		return nil, err
+	}
+	a.st.D.Settings.PromoActive = in.Active
+	if strings.TrimSpace(in.Title) != "" {
+		a.st.D.Settings.PromoTitle = strings.TrimSpace(in.Title)
+	}
+	return map[string]any{"promoActive": a.st.D.Settings.PromoActive, "promoTitle": a.st.D.Settings.PromoTitle}, nil
+}
+
+func (a *App) savePromotion(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
+	s := a.st
+	if !s.D.Settings.PromoActive {
+		return nil, bad("Activate Promotion first before adding or editing promotion discounts")
+	}
+	var in Promotion
+	if err := dec(r, &in); err != nil {
+		return nil, err
+	}
+	in.Name = strings.TrimSpace(in.Name)
+	if in.Name == "" {
+		return nil, bad("Enter a promotion discount name")
+	}
+	if in.Type != "fixed" {
+		in.Type = "percent"
+	}
+	if in.Value <= 0 || (in.Type == "percent" && in.Value > 100) {
+		return nil, bad("Check the discount value")
+	}
+	in.Channel = strings.TrimSpace(in.Channel)
+	in.Category = strings.TrimSpace(in.Category)
+	if in.ID == 0 {
+		in.ID = s.nextID("promo")
+	}
+	upsertByID(&s.D.Promotions, in.ID, func(x *Promotion) int { return x.ID }, in)
+	return map[string]any{"id": in.ID}, nil
+}
+
+func (a *App) deletePromotion(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
+	var in struct{ ID int }
+	if err := dec(r, &in); err != nil {
+		return nil, err
+	}
+	removeByID(&a.st.D.Promotions, in.ID, func(x *Promotion) int { return x.ID })
+	return nil, nil
+}
+
+func (a *App) socialTest(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
+	var in socialEvent
+	if err := dec(r, &in); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(in.Message) == "" && len(in.Items) == 0 {
+		return nil, bad("Enter a sample message to test")
+	}
+	in.ExternalID = fmt.Sprintf("test-%d", time.Now().UnixNano())
+	ci, ao, err := a.ingestSocialEvents([]socialEvent{in})
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"inbox": ci, "orders": ao}, nil
+}
+
+func (a *App) socialSync(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
+	ci, ao, errs := a.syncSocialNow()
+	return map[string]any{"inbox": ci, "orders": ao, "errors": errs}, nil
+}
+
+func (a *App) socialStatus(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
+	var in struct {
+		ID     int    `json:"id"`
+		Status string `json:"status"`
+	}
+	if err := dec(r, &in); err != nil {
+		return nil, err
+	}
+	for i := range a.st.D.SocialInbox {
+		if a.st.D.SocialInbox[i].ID == in.ID {
+			if in.Status == "new" || in.Status == "ignored" || in.Status == "converted" {
+				a.st.D.SocialInbox[i].Status = in.Status
+			}
+			return nil, nil
+		}
+	}
+	return nil, bad("Inbox item not found")
+}
+
+func (a *App) socialDelete(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
+	var in struct{ ID int }
+	if err := dec(r, &in); err != nil {
+		return nil, err
+	}
+	removeByID(&a.st.D.SocialInbox, in.ID, func(x *SocialInboxItem) int { return x.ID })
+	return nil, nil
+}
+
 // ---------- settings, users ----------
 
 func (a *App) saveSettings(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
@@ -1287,11 +1411,25 @@ func (a *App) saveSettings(w http.ResponseWriter, r *http.Request, u *User) (any
 	if in.ThermalWidth != 58 {
 		in.ThermalWidth = 80
 	}
-	if in.LabelSize != "A5" {
+	switch in.LabelSize {
+	case "A5", "A6", "4x6", "100x150", "100x100", "100x70", "80x50", "58x40", "50x25":
+	default:
 		in.LabelSize = "A6"
 	}
 	if in.DefaultLang != "si" {
 		in.DefaultLang = "en"
+	}
+	switch in.Theme {
+	case "default", "dark", "light", "christmas", "newyear":
+	default:
+		in.Theme = "default"
+	}
+	in.PromoTitle = strings.TrimSpace(in.PromoTitle)
+	if in.Social.WebhookSecret == "" {
+		in.Social.WebhookSecret = s.D.Settings.Social.WebhookSecret
+	}
+	if in.Social.VerifyToken == "" {
+		in.Social.VerifyToken = s.D.Settings.Social.VerifyToken
 	}
 	if in.VatRate < 0 || in.VatRate > 100 {
 		return nil, bad("VAT rate must be between 0 and 100")

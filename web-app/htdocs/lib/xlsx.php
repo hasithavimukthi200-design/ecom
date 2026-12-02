@@ -153,17 +153,18 @@ function buildWorkbookBytes(array $d): string {
         return $t;
     };
 
-    $prod = [['Product', 'Category', 'Kind', 'Bundle', 'Variant', 'SKU', 'Barcode', 'Price', 'Cost', 'Warranty (months)', 'Active', 'Total stock']];
+    $prod = [['Product', 'Category', 'Kind', 'Bundle', 'Variant', 'SKU', 'Barcode', 'Price', 'Cost', 'Warranty (months)', 'Active', 'Total stock', 'Digital Link']];
     $stock = [['Product', 'Variant', 'SKU', 'Location', 'Qty', 'Reorder level']];
     foreach ($d['products'] ?? [] as $p) {
         $tracked = (($p['kind'] ?? 'physical') === 'physical') && empty($p['isBundle']);
         foreach ($p['variants'] ?? [] as $v) {
             $vid = (int)$v['id'];
+            $dl = lseFirstNonEmpty((string)($v['digitalLink'] ?? ''), (string)($p['digitalLink'] ?? ''));
             $prod[] = [
                 (string)$p['name'], (string)($p['category'] ?? ''), (string)($p['kind'] ?? 'physical'),
                 !empty($p['isBundle']), (string)($v['attrs'] ?? ''), (string)($v['sku'] ?? ''),
                 (string)($v['barcode'] ?? ''), (float)($v['price'] ?? 0), (float)($v['cost'] ?? 0),
-                (int)($p['warrantyMonths'] ?? 0), !empty($p['active']), $stockTotal($vid),
+                (int)($p['warrantyMonths'] ?? 0), !empty($p['active']), $stockTotal($vid), $dl,
             ];
             if ($tracked) {
                 foreach ($d['locations'] ?? [] as $l) {
@@ -183,7 +184,7 @@ function buildWorkbookBytes(array $d): string {
     $ord = [['Order No', 'Date', 'Channel', 'Channel ref', 'Customer', 'Phone', 'City', 'Status', 'Payment', 'Subtotal', 'Discounts', 'VAT', 'Shipping', 'Total', 'Paid', 'Balance', 'COD', 'COD status', 'Courier', 'Waybill', 'Courier fee', 'Commission']];
     $lines = [['Order No', 'Date', 'SKU', 'Item', 'Variant', 'Qty', 'Price', 'Line discount', 'Unit cost', 'Warranty (months)']];
     foreach ($d['orders'] ?? [] as $o) {
-        $disc = (float)($o['codeDisc'] ?? 0) + (float)($o['manualDisc'] ?? 0) + (float)($o['pointsValue'] ?? 0);
+        $disc = (float)($o['codeDisc'] ?? 0) + (float)($o['promoDisc'] ?? 0) + (float)($o['manualDisc'] ?? 0) + (float)($o['pointsValue'] ?? 0);
         $bal = lseRound2((float)($o['total'] ?? 0) - (float)($o['returnedValue'] ?? 0) - (float)($o['paid'] ?? 0));
         $ord[] = [
             (string)$o['no'], (string)$o['date'], (string)$o['channel'], (string)($o['channelRef'] ?? ''),
@@ -250,6 +251,16 @@ function buildWorkbookBytes(array $d): string {
     $dc = [['Code', 'Type', 'Value', 'Min order', 'Max uses', 'Used', 'Expiry', 'Active']];
     foreach ($d['codes'] ?? [] as $c) {
         $dc[] = [(string)$c['code'], (string)$c['type'], (float)($c['value'] ?? 0), (float)($c['minTotal'] ?? 0), (int)($c['maxUses'] ?? 0), (int)($c['used'] ?? 0), (string)($c['expiry'] ?? ''), !empty($c['active'])];
+    }
+
+    $pm = [['Name', 'Type', 'Value', 'Min order', 'Channel', 'Category', 'Start', 'End', 'Active']];
+    foreach ($d['promotions'] ?? [] as $p) {
+        $pm[] = [(string)($p['name'] ?? ''), (string)($p['type'] ?? 'percent'), (float)($p['value'] ?? 0), (float)($p['minTotal'] ?? 0), (string)($p['channel'] ?? ''), (string)($p['category'] ?? ''), (string)($p['startDate'] ?? ''), (string)($p['endDate'] ?? ''), !empty($p['active'])];
+    }
+
+    $si = [['Time', 'Channel', 'Customer', 'Phone', 'City', 'Subtotal', 'Status', 'Order No', 'Message']];
+    foreach ($d['socialInbox'] ?? [] as $it) {
+        $si[] = [(string)($it['at'] ?? ''), (string)($it['channel'] ?? ''), (string)($it['senderName'] ?? ''), (string)($it['phone'] ?? ''), (string)($it['city'] ?? ''), (float)($it['subtotal'] ?? 0), (string)($it['status'] ?? ''), (string)($it['orderNo'] ?? ''), (string)($it['message'] ?? '')];
     }
 
     $mv = [['Time', 'Type', 'SKU', 'Item', 'Location', 'Qty', 'Ref', 'Note', 'By']];
@@ -329,6 +340,8 @@ function buildWorkbookBytes(array $d): string {
         ['name' => 'Returns', 'rows' => $rt],
         ['name' => 'Ad Spend', 'rows' => $ad],
         ['name' => 'Discount Codes', 'rows' => $dc],
+        ['name' => 'Promotions', 'rows' => $pm],
+        ['name' => 'Social Inbox', 'rows' => $si],
         ['name' => 'Suppliers', 'rows' => $sup],
         ['name' => 'Purchase Orders', 'rows' => $poRows],
         ['name' => 'Stock In (GRN)', 'rows' => $pu],

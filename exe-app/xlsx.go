@@ -158,11 +158,15 @@ func (s *Store) workbook() ([]byte, error) {
 	for _, l := range d.Locations {
 		locName[l.ID] = l.Name
 	}
-	prod := [][]any{{"Product", "Category", "Kind", "Bundle", "Variant", "SKU", "Barcode", "Price", "Cost", "Warranty (months)", "Active", "Total stock"}}
+	prod := [][]any{{"Product", "Category", "Kind", "Bundle", "Variant", "SKU", "Barcode", "Price", "Cost", "Warranty (months)", "Active", "Total stock", "Digital Link"}}
 	stock := [][]any{{"Product", "Variant", "SKU", "Location", "Qty", "Reorder level"}}
 	for _, p := range d.Products {
 		for _, v := range p.Variants {
-			prod = append(prod, []any{p.Name, p.Category, p.Kind, p.IsBundle, v.Attrs, v.SKU, v.Barcode, v.Price, v.Cost, p.WarrantyMonths, p.Active, s.stockTotal(v.ID)})
+			dl := v.DigitalLink
+			if dl == "" {
+				dl = p.DigitalLink
+			}
+			prod = append(prod, []any{p.Name, p.Category, p.Kind, p.IsBundle, v.Attrs, v.SKU, v.Barcode, v.Price, v.Cost, p.WarrantyMonths, p.Active, s.stockTotal(v.ID), dl})
 			if s.tracked(&p) {
 				for _, l := range d.Locations {
 					stock = append(stock, []any{p.Name, v.Attrs, v.SKU, l.Name, s.stockAt(v.ID, l.ID), v.Reorder})
@@ -177,7 +181,7 @@ func (s *Store) workbook() ([]byte, error) {
 		cour[c.ID] = c.Name
 	}
 	for _, o := range d.Orders {
-		ord = append(ord, []any{o.No, o.Date, o.Channel, o.ChannelRef, o.CName, o.CPhone, o.CCity, o.Status, o.PayMethod, o.Subtotal, o.CodeDisc + o.ManualDisc + o.PointsValue, o.Vat, o.Shipping, o.Total, o.Paid, round2(o.Total - o.ReturnedValue - o.Paid), o.CodAmount, o.CodStatus, cour[o.CourierID], o.Waybill, o.CourierFee, o.Commission})
+		ord = append(ord, []any{o.No, o.Date, o.Channel, o.ChannelRef, o.CName, o.CPhone, o.CCity, o.Status, o.PayMethod, o.Subtotal, o.CodeDisc + o.PromoDisc + o.ManualDisc + o.PointsValue, o.Vat, o.Shipping, o.Total, o.Paid, round2(o.Total - o.ReturnedValue - o.Paid), o.CodAmount, o.CodStatus, cour[o.CourierID], o.Waybill, o.CourierFee, o.Commission})
 		for _, l := range o.Lines {
 			lines = append(lines, []any{o.No, o.Date, l.SKU, l.Name, l.Attrs, l.Qty, l.Price, l.Discount, l.Cost, l.Warranty})
 		}
@@ -215,6 +219,14 @@ func (s *Store) workbook() ([]byte, error) {
 	dc := [][]any{{"Code", "Type", "Value", "Min order", "Max uses", "Used", "Expiry", "Active"}}
 	for _, c := range d.Codes {
 		dc = append(dc, []any{c.Code, c.Type, c.Value, c.MinTotal, c.MaxUses, c.Used, c.Expiry, c.Active})
+	}
+	pm := [][]any{{"Name", "Type", "Value", "Min order", "Channel", "Category", "Start", "End", "Active"}}
+	for _, p := range d.Promotions {
+		pm = append(pm, []any{p.Name, p.Type, p.Value, p.MinTotal, p.Channel, p.Category, p.StartDate, p.EndDate, p.Active})
+	}
+	si := [][]any{{"Time", "Channel", "Customer", "Phone", "City", "Subtotal", "Status", "Order No", "Message"}}
+	for _, it := range d.SocialInbox {
+		si = append(si, []any{it.At, it.Channel, it.SenderName, it.Phone, it.City, it.Subtotal, it.Status, it.OrderNo, it.Message})
 	}
 	mv := [][]any{{"Time", "Type", "SKU", "Item", "Location", "Qty", "Ref", "Note", "By"}}
 	for _, m := range d.Moves {
@@ -258,5 +270,5 @@ func (s *Store) workbook() ([]byte, error) {
 	for _, e := range d.Expenses {
 		ex = append(ex, []any{e.No, e.Date, e.Category, e.Amount, e.Method, e.Payee, e.Ref, e.Note})
 	}
-	return buildXlsx([]Sheet{{"Orders", ord}, {"Order Lines", lines}, {"Products", prod}, {"Stock", stock}, {"Customers", cust}, {"Couriers", cs}, {"COD Remittances", rm}, {"Returns", rt}, {"Ad Spend", ad}, {"Discount Codes", dc}, {"Suppliers", sup}, {"Purchase Orders", po}, {"Stock In (GRN)", pu}, {"Supplier Payments", sp}, {"Purchase Returns", pr}, {"Expenses", ex}, {"Stock Movements", mv}})
+	return buildXlsx([]Sheet{{"Orders", ord}, {"Order Lines", lines}, {"Products", prod}, {"Stock", stock}, {"Customers", cust}, {"Couriers", cs}, {"COD Remittances", rm}, {"Returns", rt}, {"Ad Spend", ad}, {"Discount Codes", dc}, {"Promotions", pm}, {"Social Inbox", si}, {"Suppliers", sup}, {"Purchase Orders", po}, {"Stock In (GRN)", pu}, {"Supplier Payments", sp}, {"Purchase Returns", pr}, {"Expenses", ex}, {"Stock Movements", mv}})
 }

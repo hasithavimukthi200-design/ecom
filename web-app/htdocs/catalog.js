@@ -23,7 +23,7 @@ PAGES.products = {
       <select id="p-show">${[['active', 'Active'], ['inactive', 'Inactive'], ['all', 'All']].map(([k, l]) => `<option value="${k}" ${u.show === k ? 'selected' : ''}>${t(l)}</option>`).join('')}</select>
       <input id="p-q" placeholder="${esc(t('Search name, SKU, barcode...'))}" value="${esc(u.q)}" style="min-width:240px">`)}
     <div class="tw">${list.length ? `<table><thead><tr><th>${t('Product')}</th><th>${t('Category')}</th><th>${t('Type')}</th><th>${t('Variants / SKU')}</th><th class="num">${t('Price')}</th>${sc ? `<th class="num">${t('Cost')}</th>` : ''}<th class="num">${t('Stock')}</th><th>${t('Warranty')}</th></tr></thead><tbody>
-    ${list.map(p => { const ps = p.variants.map(v => v.price), mn = Math.min(...ps), mx = Math.max(...ps), st = prodStock(p), cs = p.variants.map(v => v.cost); return `<tr class="click" data-id="${p.id}"><td><b>${esc(p.name)}</b>${p.isBundle ? ' <span class="tag">bundle</span>' : ''}${p.active ? '' : ' <span class="badge b-bad">inactive</span>'}</td><td>${esc(p.category)}</td><td>${t({ physical: 'Physical', digital: 'Digital', service: 'Service' }[p.kind])}</td><td>${p.variants.length > 1 ? p.variants.length + ' ' + t('variants') : esc(p.variants[0].sku)}<div class="muted small">${esc(p.variants.slice(0, 3).map(v => v.attrs).filter(Boolean).join(', '))}${p.variants.length > 3 ? '…' : ''}</div></td><td class="num">${mn === mx ? money(mn) : money(mn) + ' - ' + money(mx)}</td>${sc ? `<td class="num">${money(Math.min(...cs))}${Math.min(...cs) !== Math.max(...cs) ? '+' : ''}</td>` : ''}<td class="num">${st === null ? '-' : `<span class="badge ${st <= 0 ? 'b-bad' : 'b-ok'}">${st}</span>`}</td><td>${p.warrantyMonths ? p.warrantyMonths + ' ' + t('months') : '-'}</td></tr>`; }).join('')}</tbody></table>` : empty('No products yet.')}</div>`;
+    ${list.map(p => { const ps = p.variants.map(v => v.price), mn = Math.min(...ps), mx = Math.max(...ps), st = prodStock(p), cs = p.variants.map(v => v.cost); const hasLink = !!(p.digitalLink || p.variants.some(v => v.digitalLink)); return `<tr class="click" data-id="${p.id}"><td><b>${esc(p.name)}</b>${p.isBundle ? ' <span class="tag">bundle</span>' : ''}${p.kind === 'digital' && hasLink ? ' <span class="badge b-new">⚡ Link</span>' : ''}${p.active ? '' : ' <span class="badge b-bad">inactive</span>'}</td><td>${esc(p.category)}</td><td>${t({ physical: 'Physical', digital: 'Digital', service: 'Service' }[p.kind])}</td><td>${p.variants.length > 1 ? p.variants.length + ' ' + t('variants') : esc(p.variants[0].sku)}<div class="muted small">${esc(p.variants.slice(0, 3).map(v => v.attrs).filter(Boolean).join(', '))}${p.variants.length > 3 ? '…' : ''}</div></td><td class="num">${mn === mx ? money(mn) : money(mn) + ' - ' + money(mx)}</td>${sc ? `<td class="num">${money(Math.min(...cs))}${Math.min(...cs) !== Math.max(...cs) ? '+' : ''}</td>` : ''}<td class="num">${st === null ? '-' : `<span class="badge ${st <= 0 ? 'b-bad' : 'b-ok'}">${st}</span>`}</td><td>${p.warrantyMonths ? p.warrantyMonths + ' ' + t('months') : '-'}</td></tr>`; }).join('')}</tbody></table>` : empty('No products yet.')}</div>`;
   },
   mount(el) {
     const u = UI.products, rr = () => render();
@@ -36,7 +36,7 @@ PAGES.products = {
 
 function productForm(id) {
   const adm = can('stock'), ex = id ? S.products.find(p => p.id === id) : null;
-  const p = ex ? JSON.parse(JSON.stringify(ex)) : { id: 0, name: '', category: '', kind: 'physical', unit: '', warrantyMonths: S.settings.warrantyMonths || 0, active: true, isBundle: false, bundle: [], variants: [{ id: 0, sku: '', barcode: '', attrs: '', price: 0, cost: 0, reorder: 0 }], notes: '' };
+  const p = ex ? JSON.parse(JSON.stringify(ex)) : { id: 0, name: '', category: '', kind: 'physical', unit: '', warrantyMonths: S.settings.warrantyMonths || 0, active: true, isBundle: false, bundle: [], digitalLink: '', digitalNote: '', variants: [{ id: 0, sku: '', barcode: '', attrs: '', price: 0, cost: 0, reorder: 0, digitalLink: '' }], notes: '' };
   const cats = [...new Set(S.products.map(x => x.category).filter(Boolean))];
   const ro = adm ? '' : 'disabled';
   const m = modal({
@@ -44,17 +44,28 @@ function productForm(id) {
     body: `<div class="row">${fld('Product name', `<input name="name" value="${esc(p.name)}" ${ro}>`)}${fld('Category', `<input name="category" list="catl" value="${esc(p.category)}" ${ro}><datalist id="catl">${cats.map(c => `<option value="${esc(c)}">`).join('')}</datalist>`)}</div>
     <div class="row">${fld('Type', `<select name="kind" ${ro}>${[['physical', 'Physical'], ['digital', 'Digital'], ['service', 'Service']].map(([k, l]) => `<option value="${k}" ${p.kind === k ? 'selected' : ''}>${t(l)}</option>`).join('')}</select>`)}${fld('Warranty (months)', `<input name="warrantyMonths" type="number" min="0" step="1" value="${p.warrantyMonths}" ${ro}>`)}</div>
     <div class="flex wrap"><label class="chk"><input type="checkbox" name="active" ${p.active ? 'checked' : ''} ${ro}> ${t('Active (can be sold)')}</label><label class="chk"><input type="checkbox" name="isBundle" ${p.isBundle ? 'checked' : ''} ${ro}> ${t('Bundle / combo pack (made of other items)')}</label></div>
+    <div id="digibox"></div>
     <div id="bund"></div>
     <h2 class="sp14" id="vh"></h2><div id="vars"></div>${adm ? `<button class="btn sm sp8" id="addv">+ ${t('Add variant')}</button>` : ''}
     ${fld('Notes', `<textarea name="notes" rows="2" ${ro}>${esc(p.notes)}</textarea>`)}<div class="err-t" id="perr"></div>`,
     foot: `${ex && adm ? `<button class="btn bad" data-del style="margin-right:auto">${t('Delete')}</button>` : ''}<button class="btn" data-c>${t('Close')}</button>${adm ? `<button class="btn pri" data-ok>${t('Save')}</button>` : ''}`
   });
   m.q('[data-c]').onclick = m.close;
-  const hdr = () => { const v = fv(m.el); p.name = v.name; p.category = v.category; p.kind = v.kind; p.warrantyMonths = Math.max(0, Math.floor(num(v.warrantyMonths))); p.active = v.active; p.isBundle = v.isBundle; p.notes = v.notes; };
+  const hdr = () => { const v = fv(m.el); p.name = v.name; p.category = v.category; p.kind = v.kind; p.warrantyMonths = Math.max(0, Math.floor(num(v.warrantyMonths))); p.active = v.active; p.isBundle = v.isBundle; if (v.digitalLink !== undefined) p.digitalLink = v.digitalLink; if (v.digitalNote !== undefined) p.digitalNote = v.digitalNote; p.notes = v.notes; };
+  function drawDigital() {
+    const db = m.q('#digibox');
+    if (p.kind !== 'digital' && p.kind !== 'service') { db.innerHTML = ''; return; }
+    db.innerHTML = `<div class="digital-box">
+      <div class="lbl" style="color:var(--info);margin-bottom:6px">⚡ ${t('Digital Product Access / Download Link (Sent via WhatsApp)')}</div>
+      ${fld('Download / Access Link (URL)', `<input name="digitalLink" placeholder="https://drive.google.com/... or website link" value="${esc(p.digitalLink || '')}" ${ro}>`)}
+      ${fld('Access Note / Password / Instructions (optional)', `<input name="digitalNote" placeholder="${esc(t('e.g. Password / License info'))}" value="${esc(p.digitalNote || '')}" ${ro}>`)}
+      <div class="hint" style="margin:0">${t('Digital orders skip courier shipping and deliver this link directly to customer via WhatsApp.')}</div>
+    </div>`;
+  }
   function drawVars() {
-    const phys = p.kind === 'physical' && !p.isBundle;
+    const phys = p.kind === 'physical' && !p.isBundle, dig = p.kind === 'digital';
     m.q('#vh').textContent = p.isBundle ? t('Bundle price') : t('Variants (size / colour / model)');
-    m.q('#vars').innerHTML = `<div class="tw"><table><thead><tr>${p.isBundle ? '' : `<th>${t('Variant')}</th>`}<th>SKU</th><th>${t('Barcode')}</th><th>${t('Price')}</th><th>${t('Cost')}${p.isBundle ? ' (auto)' : ''}</th>${phys ? `<th>${t('Reorder at')}</th>` : ''}<th></th></tr></thead><tbody>${p.variants.map((v, i) => `<tr>${p.isBundle ? '' : `<td><input data-k="attrs" data-i="${i}" value="${esc(v.attrs)}" placeholder="e.g. Red / M" ${ro} style="width:130px"></td>`}<td><input data-k="sku" data-i="${i}" value="${esc(v.sku)}" placeholder="auto" ${ro} style="width:110px"></td><td><input data-k="barcode" data-i="${i}" value="${esc(v.barcode)}" ${ro} style="width:110px"></td><td><input data-k="price" data-i="${i}" type="number" min="0" step="0.01" value="${v.price}" ${ro} style="width:100px"></td><td><input data-k="cost" data-i="${i}" type="number" min="0" step="0.01" value="${p.isBundle ? bundleCost() : v.cost}" ${p.isBundle || !adm ? 'disabled' : ''} style="width:100px"></td>${phys ? `<td><input data-k="reorder" data-i="${i}" type="number" min="0" step="1" value="${v.reorder}" ${ro} style="width:70px"></td>` : ''}<td>${adm && p.variants.length > 1 && !p.isBundle ? `<button class="link" data-rm="${i}">✕</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
+    m.q('#vars').innerHTML = `<div class="tw"><table><thead><tr>${p.isBundle ? '' : `<th>${t('Variant')}</th>`}<th>SKU</th><th>${t('Barcode')}</th><th>${t('Price')}</th><th>${t('Cost')}${p.isBundle ? ' (auto)' : ''}</th>${phys ? `<th>${t('Reorder at')}</th>` : ''}${dig ? `<th>${t('Variant Link (optional)')}</th>` : ''}<th></th></tr></thead><tbody>${p.variants.map((v, i) => `<tr>${p.isBundle ? '' : `<td><input data-k="attrs" data-i="${i}" value="${esc(v.attrs)}" placeholder="e.g. Red / M" ${ro} style="width:130px"></td>`}<td><input data-k="sku" data-i="${i}" value="${esc(v.sku)}" placeholder="auto" ${ro} style="width:110px"></td><td><input data-k="barcode" data-i="${i}" value="${esc(v.barcode)}" ${ro} style="width:110px"></td><td><input data-k="price" data-i="${i}" type="number" min="0" step="0.01" value="${v.price}" ${ro} style="width:100px"></td><td><input data-k="cost" data-i="${i}" type="number" min="0" step="0.01" value="${p.isBundle ? bundleCost() : v.cost}" ${p.isBundle || !adm ? 'disabled' : ''} style="width:100px"></td>${phys ? `<td><input data-k="reorder" data-i="${i}" type="number" min="0" step="1" value="${v.reorder}" ${ro} style="width:70px"></td>` : ''}${dig ? `<td><input data-k="digitalLink" data-i="${i}" value="${esc(v.digitalLink || '')}" placeholder="https://..." ${ro} style="width:160px"></td>` : ''}<td>${adm && p.variants.length > 1 && !p.isBundle ? `<button class="link" data-rm="${i}">✕</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
     ${phys && ex ? `<div class="hint">${t('Stock is changed from the Stock page (Stock In / Adjust). Cost updates automatically when you receive stock.')}</div>` : ''}`;
     $$('#vars [data-k]', m.el).forEach(i => i.onchange = () => { const v = p.variants[+i.dataset.i], k = i.dataset.k; v[k] = ['price', 'cost'].includes(k) ? Math.max(0, num(i.value)) : k === 'reorder' ? Math.max(0, Math.floor(num(i.value))) : i.value.trim(); });
     $$('#vars [data-rm]', m.el).forEach(b => b.onclick = () => { p.variants.splice(+b.dataset.rm, 1); drawVars(); });
@@ -75,10 +86,10 @@ function productForm(id) {
     $$('[data-bq]', b).forEach(i => i.onchange = () => { p.bundle[+i.dataset.bq].qty = Math.max(1, Math.floor(num(i.value))); drawVars(); });
     $$('[data-brm]', b).forEach(x => x.onclick = () => { p.bundle.splice(+x.dataset.brm, 1); drawBundle(); drawVars(); });
   }
-  const redraw = () => { hdr(); if (p.isBundle && p.variants.length > 1) p.variants.length = 1; drawBundle(); drawVars(); };
+  const redraw = () => { hdr(); if (p.isBundle && p.variants.length > 1) p.variants.length = 1; drawDigital(); drawBundle(); drawVars(); };
   ['kind', 'isBundle'].forEach(n => m.q(`[name=${n}]`).onchange = redraw);
-  const av = m.q('#addv'); if (av) av.onclick = () => { hdr(); p.variants.push({ id: 0, sku: '', barcode: '', attrs: '', price: p.variants[0] ? p.variants[0].price : 0, cost: p.variants[0] ? p.variants[0].cost : 0, reorder: 0 }); drawVars(); };
-  drawBundle(); drawVars();
+  const av = m.q('#addv'); if (av) av.onclick = () => { hdr(); p.variants.push({ id: 0, sku: '', barcode: '', attrs: '', price: p.variants[0] ? p.variants[0].price : 0, cost: p.variants[0] ? p.variants[0].cost : 0, reorder: 0, digitalLink: '' }); drawVars(); };
+  drawDigital(); drawBundle(); drawVars();
   const ok = m.q('[data-ok]');
   if (ok) ok.onclick = async () => {
     hdr();

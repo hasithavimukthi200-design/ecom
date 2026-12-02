@@ -35,11 +35,17 @@ type Settings struct {
 	LoyaltyEarnPer float64            `json:"loyaltyEarnPer"` // Rs spent per 1 point (0 = off)
 	LoyaltyValue   float64            `json:"loyaltyValue"`   // Rs value of 1 point
 	OrderPrefix    string             `json:"orderPrefix"`
+	Theme          string             `json:"theme"`
+	PromoActive    bool               `json:"promoActive"`
+	PromoTitle     string             `json:"promoTitle"`
+	Social         SocialConfig       `json:"social"`
 	Channels       []Channel          `json:"channels"`
 	WaConfirm      string             `json:"waConfirm"`
 	WaShipped      string             `json:"waShipped"`
+	WaDigital      string             `json:"waDigital"`
 	WaConfirmSi    string             `json:"waConfirmSi"`
 	WaShippedSi    string             `json:"waShippedSi"`
+	WaDigitalSi    string             `json:"waDigitalSi"`
 	Statuses       map[string]string  `json:"-"`
 	ExpenseCats    []string           `json:"expenseCats"`
 	OpeningCash    float64            `json:"openingCash"`
@@ -61,13 +67,14 @@ type Location struct {
 }
 
 type Variant struct {
-	ID      int     `json:"id"`
-	SKU     string  `json:"sku"`
-	Barcode string  `json:"barcode"`
-	Attrs   string  `json:"attrs"` // e.g. "Red / M"
-	Price   float64 `json:"price"`
-	Cost    float64 `json:"cost"`
-	Reorder int     `json:"reorder"`
+	ID          int     `json:"id"`
+	SKU         string  `json:"sku"`
+	Barcode     string  `json:"barcode"`
+	Attrs       string  `json:"attrs"` // e.g. "Red / M"
+	Price       float64 `json:"price"`
+	Cost        float64 `json:"cost"`
+	Reorder     int     `json:"reorder"`
+	DigitalLink string  `json:"digitalLink"`
 }
 
 type BundleItem struct {
@@ -86,6 +93,8 @@ type Product struct {
 	IsBundle       bool         `json:"isBundle"`
 	Bundle         []BundleItem `json:"bundle"`
 	Variants       []Variant    `json:"variants"`
+	DigitalLink    string       `json:"digitalLink"`
+	DigitalNote    string       `json:"digitalNote"`
 	Notes          string       `json:"notes"`
 }
 
@@ -143,16 +152,81 @@ type DiscountCode struct {
 	Active   bool    `json:"active"`
 }
 
-type OrderLine struct {
-	VariantID int     `json:"variantId"`
+type Promotion struct {
+	ID        int     `json:"id"`
 	Name      string  `json:"name"`
+	Type      string  `json:"type"` // percent / fixed
+	Value     float64 `json:"value"`
+	MinTotal  float64 `json:"minTotal"`
+	Channel   string  `json:"channel"`  // optional filter
+	Category  string  `json:"category"` // optional product category filter
+	StartDate string  `json:"startDate"`
+	EndDate   string  `json:"endDate"`
+	Active    bool    `json:"active"`
+}
+
+type SocialConfig struct {
+	WebhookSecret  string `json:"webhookSecret"`
+	VerifyToken    string `json:"verifyToken"`
+	AutoCreate     bool   `json:"autoCreate"`
+	DefaultLocID   int    `json:"defaultLocId"`
+	BridgeURL      string `json:"bridgeUrl"`
+	BridgeToken    string `json:"bridgeToken"`
+	BridgeAutoSync bool   `json:"bridgeAutoSync"`
+	FBPageURL      string `json:"fbPageUrl"`
+	FBPageID       string `json:"fbPageId"`
+	FBToken        string `json:"fbToken"`
+	WAPhone        string `json:"waPhone"`
+	WAPhoneID      string `json:"waPhoneId"`
+	WAToken        string `json:"waToken"`
+	IGHandle       string `json:"igHandle"`
+	IGUserID       string `json:"igUserId"`
+	IGToken        string `json:"igToken"`
+	WebStoreURL    string `json:"webStoreUrl"`
+}
+
+type InboxLine struct {
+	VariantID int     `json:"variantId"`
 	SKU       string  `json:"sku"`
-	Attrs     string  `json:"attrs"`
+	Name      string  `json:"name"`
 	Qty       int     `json:"qty"`
 	Price     float64 `json:"price"`
-	Discount  float64 `json:"discount"` // line discount amount
-	Cost      float64 `json:"cost"`     // unit cost snapshot
-	Warranty  int     `json:"warranty"` // months
+}
+
+type SocialInboxItem struct {
+	ID           int         `json:"id"`
+	ExternalID   string      `json:"externalId"`
+	At           string      `json:"at"`
+	Date         string      `json:"date"`
+	Channel      string      `json:"channel"` // facebook / whatsapp / instagram / website / other
+	SenderName   string      `json:"senderName"`
+	SenderHandle string      `json:"senderHandle"`
+	Phone        string      `json:"phone"`
+	Address      string      `json:"address"`
+	City         string      `json:"city"`
+	PayMethod    string      `json:"payMethod"`
+	Message      string      `json:"message"`
+	Lines        []InboxLine `json:"lines"`
+	Subtotal     float64     `json:"subtotal"`
+	Status       string      `json:"status"` // new / auto_order / converted / ignored
+	OrderID      int         `json:"orderId"`
+	OrderNo      string      `json:"orderNo"`
+	Note         string      `json:"note"`
+}
+
+type OrderLine struct {
+	VariantID   int     `json:"variantId"`
+	Name        string  `json:"name"`
+	SKU         string  `json:"sku"`
+	Attrs       string  `json:"attrs"`
+	Kind        string  `json:"kind"` // physical / digital / service
+	DigitalLink string  `json:"digitalLink"`
+	DigitalNote string  `json:"digitalNote"`
+	Qty         int     `json:"qty"`
+	Price       float64 `json:"price"`
+	Discount    float64 `json:"discount"` // line discount amount
+	Cost        float64 `json:"cost"`     // unit cost snapshot
+	Warranty    int     `json:"warranty"` // months
 }
 
 type Payment struct {
@@ -187,6 +261,9 @@ type Order struct {
 	Subtotal      float64     `json:"subtotal"`
 	CodeDisc      float64     `json:"codeDisc"`
 	Code          string      `json:"code"`
+	PromoID       int         `json:"promoId"`
+	PromoName     string      `json:"promoName"`
+	PromoDisc     float64     `json:"promoDisc"`
 	ManualDisc    float64     `json:"manualDisc"`
 	PointsUsed    float64     `json:"pointsUsed"`
 	PointsValue   float64     `json:"pointsValue"`
@@ -313,8 +390,10 @@ type Data struct {
 	Customers []Customer        `json:"customers"`
 	Suppliers []Supplier        `json:"suppliers"`
 	Couriers  []Courier         `json:"couriers"`
-	Codes     []DiscountCode    `json:"codes"`
-	Orders    []Order           `json:"orders"`
+	Codes       []DiscountCode    `json:"codes"`
+	Promotions  []Promotion       `json:"promotions"`
+	SocialInbox []SocialInboxItem `json:"socialInbox"`
+	Orders      []Order           `json:"orders"`
 	Returns   []Return          `json:"returns"`
 	Remits    []Remit           `json:"remits"`
 	Ads       []Ad              `json:"ads"`
@@ -347,7 +426,8 @@ func defaultSettings() Settings {
 	return Settings{
 		BusinessName: "My Online Store", Currency: "Rs.", VatRate: 18, InvTitle: "INVOICE",
 		ThermalWidth: 80, LabelSize: "A6", DefaultLang: "en", WarrantyMonths: 0,
-		OrderPrefix: "ORD-", LoyaltyEarnPer: 0, LoyaltyValue: 1,
+		OrderPrefix: "ORD-", Theme: "default", PromoActive: false, PromoTitle: "",
+		LoyaltyEarnPer: 0, LoyaltyValue: 1,
 		InvFooter:   "Thank you for your order!",
 		ExpenseCats: []string{"Rent", "Salaries", "Utilities", "Packaging", "Transport", "Software / Internet", "Repairs", "Taxes & fees", "Other"},
 		Channels: []Channel{
@@ -356,8 +436,10 @@ func defaultSettings() Settings {
 		},
 		WaConfirm:   "Hello {name}, your order {order} is confirmed. Total: {total}. Thank you for shopping with {business}!",
 		WaShipped:   "Hello {name}, your order {order} has been shipped via {courier}. Tracking/Waybill: {waybill}. {cod}",
+		WaDigital:   "Hello {name}, thank you for purchasing from {business}! Here are your digital download/access links for order {order}:\n\n{links}\n\nThank you!",
 		WaConfirmSi: "ආයුබෝවන් {name}, ඔබගේ ඇණවුම {order} තහවුරු කළා. මුළු මුදල {total}. {business} වෙතින් ගත්තාට ස්තූතියි!",
 		WaShippedSi: "ආයුබෝවන් {name}, ඔබගේ ඇණවුම {order} {courier} මගින් යවා ඇත. Waybill: {waybill}. {cod}",
+		WaDigitalSi: "ආයුබෝවන් {name}, {business} වෙතින් මිලදී ගත්තාට ස්තූතියි! ඔබගේ ඇණවුම ({order}) සඳහා Digital Product සබැඳි (Links) පහතින් ලබාගන්න:\n\n{links}\n\nස්තූතියි!",
 	}
 }
 
@@ -387,6 +469,21 @@ func NewStore(dir string) (*Store, error) {
 	}
 	if s.D.Stock == nil {
 		s.D.Stock = map[string]int{}
+	}
+	if s.D.Settings.Theme == "" {
+		s.D.Settings.Theme = "default"
+	}
+	if s.D.Settings.WaDigital == "" {
+		s.D.Settings.WaDigital = defaultSettings().WaDigital
+	}
+	if s.D.Settings.WaDigitalSi == "" {
+		s.D.Settings.WaDigitalSi = defaultSettings().WaDigitalSi
+	}
+	if s.D.Settings.Social.WebhookSecret == "" {
+		s.D.Settings.Social.WebhookSecret = randHex(16)
+	}
+	if s.D.Settings.Social.VerifyToken == "" {
+		s.D.Settings.Social.VerifyToken = randHex(12)
 	}
 	s.reindex()
 	return s, nil
@@ -583,11 +680,29 @@ func (s *Store) compute(o *Order) error {
 	if o.ManualDisc < 0 {
 		o.ManualDisc = 0
 	}
+	o.PromoDisc = 0
+	if o.PromoID != 0 {
+		pr := s.promoByID(o.PromoID)
+		if pr == nil {
+			return errMsg("Selected promotion no longer exists")
+		}
+		if o.PromoName == "" {
+			o.PromoName = pr.Name
+		}
+		dval, perr := s.calcPromoDiscount(pr, o)
+		if perr != nil {
+			return perr
+		}
+		o.PromoName = pr.Name
+		o.PromoDisc = dval
+	} else {
+		o.PromoName = ""
+	}
 	o.PointsValue = 0
 	if o.PointsUsed > 0 {
 		o.PointsValue = round2(o.PointsUsed * st.LoyaltyValue)
 	}
-	net := sub - o.CodeDisc - o.ManualDisc - o.PointsValue
+	net := sub - o.CodeDisc - o.PromoDisc - o.ManualDisc - o.PointsValue
 	if net < 0 {
 		return errMsg("Discounts are more than the order value")
 	}
@@ -614,6 +729,57 @@ func (s *Store) findCode(code string) *DiscountCode {
 		}
 	}
 	return nil
+}
+
+func (s *Store) promoByID(id int) *Promotion {
+	for i := range s.D.Promotions {
+		if s.D.Promotions[i].ID == id {
+			return &s.D.Promotions[i]
+		}
+	}
+	return nil
+}
+
+func (s *Store) calcPromoDiscount(pr *Promotion, o *Order) (float64, error) {
+	if !pr.Active {
+		return 0, errMsg("Promotion %q is switched off", pr.Name)
+	}
+	td := today()
+	if pr.StartDate != "" && pr.StartDate > td {
+		return 0, errMsg("Promotion %q has not started yet", pr.Name)
+	}
+	if pr.EndDate != "" && pr.EndDate < td {
+		return 0, errMsg("Promotion %q has expired", pr.Name)
+	}
+	if pr.Channel != "" && !strings.EqualFold(pr.Channel, o.Channel) {
+		return 0, errMsg("Promotion %q applies only to %s", pr.Name, pr.Channel)
+	}
+	if o.Subtotal < pr.MinTotal {
+		return 0, errMsg("Promotion %q needs a minimum order of %.2f", pr.Name, pr.MinTotal)
+	}
+	elig := o.Subtotal
+	if pr.Category != "" {
+		elig = 0
+		for _, l := range o.Lines {
+			if r, ok := s.vidx[l.VariantID]; ok && strings.EqualFold(strings.TrimSpace(r.P.Category), strings.TrimSpace(pr.Category)) {
+				elig += float64(l.Qty)*l.Price - l.Discount
+			}
+		}
+		elig = round2(elig)
+		if elig <= 0 {
+			return 0, errMsg("No items in category %q match promotion %q", pr.Category, pr.Name)
+		}
+	}
+	var disc float64
+	if pr.Type == "percent" {
+		disc = round2(elig * pr.Value / 100)
+	} else {
+		disc = pr.Value
+	}
+	if disc > elig {
+		disc = elig
+	}
+	return round2(disc), nil
 }
 
 func (s *Store) codeValid(dc *DiscountCode, subtotal float64, orderNo string) error {

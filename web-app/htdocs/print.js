@@ -20,7 +20,7 @@ function bizHead() {
   const s = S.settings;
   return { name: s.businessName, addr: s.address, phone: s.phone, email: s.email, vat: s.vatNo, logo: s.logo };
 }
-const dispDisc = o => (o.codeDisc || 0) + (o.manualDisc || 0) + (o.pointsValue || 0);
+const dispDisc = o => (o.codeDisc || 0) + (o.promoDisc || 0) + (o.manualDisc || 0) + (o.pointsValue || 0);
 const lineAmt = l => l.qty * l.price - (l.discount || 0);
 
 function invoiceHTML(o) {
@@ -39,7 +39,7 @@ function invoiceHTML(o) {
   <td class="r"><div class="m">${t('Payment')}</div><div class="b">${esc(payLabel(o.payMethod))}</div><div class="m">${t('Status')}: ${esc(stLabel(o.status))}</div></td></tr></table>
   <table class="it"><thead><tr><th>#</th><th>${t('Item')}</th><th class="r">${t('Qty')}</th><th class="r">${t('Price')}</th><th class="r">${t('Discount')}</th><th class="r">${t('Amount')}</th></tr></thead><tbody>${rows}</tbody></table>
   <table class="tot" style="width:46%;margin-left:54%"><tr><td>${t('Subtotal')}</td><td class="r">${money(o.subtotal)}</td></tr>
-   ${dispDisc(o) ? `<tr><td>${t('Discounts')}${o.code ? ' (' + esc(o.code) + ')' : ''}</td><td class="r">- ${money(dispDisc(o))}</td></tr>` : ''}
+   ${dispDisc(o) ? `<tr><td>${t('Discounts')}${o.code ? ' (' + esc(o.code) + ')' : ''}${o.promoName ? ' · ' + esc(o.promoName) : ''}</td><td class="r">- ${money(dispDisc(o))}</td></tr>` : ''}
    ${s.vatEnabled ? `<tr><td>VAT ${s.vatRate}%${s.vatInclusive ? ' (' + t('included') + ')' : ''}</td><td class="r">${money(o.vat)}</td></tr>` : ''}
    ${o.shipping ? `<tr><td>${t('Delivery charge')}</td><td class="r">${money(o.shipping)}</td></tr>` : ''}
    <tr class="gt"><td>${t('TOTAL')}</td><td class="r">${money(o.total)}</td></tr>
@@ -107,26 +107,67 @@ function barcodeSVG(text, h) {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${x} ${h}" preserveAspectRatio="none" style="width:100%;height:${h}px" fill="#000">${rects.join('')}</svg>`;
 }
 
+const LABEL_SPECS = {
+  A5:        { w: 148, h: 210, pad: '6mm',  font: 13, hdr: 14, sub: 10.5, nm: 24, ad: 16, ph: 20, cod: 20, bc: 62, gap: 8,  mini: false },
+  A6:        { w: 105, h: 148, pad: '4mm',  font: 11, hdr: 12, sub: 9.5,  nm: 19, ad: 13.5, ph: 17, cod: 16, bc: 46, gap: 6, mini: false },
+  '4x6':     { w: 102, h: 152, pad: '4mm',  font: 11, hdr: 12, sub: 9.5,  nm: 19, ad: 13.5, ph: 17, cod: 16, bc: 46, gap: 6, mini: false },
+  '100x150': { w: 100, h: 150, pad: '4mm',  font: 11, hdr: 12, sub: 9.5,  nm: 18, ad: 13, ph: 16, cod: 15, bc: 44, gap: 5,  mini: false },
+  '100x100': { w: 100, h: 100, pad: '3mm',  font: 10, hdr: 11, sub: 8.5,  nm: 16, ad: 12, ph: 15, cod: 13, bc: 34, gap: 4,  mini: false },
+  '100x70':  { w: 100, h: 70,  pad: '2.5mm',font: 9.5,hdr: 10.5,sub: 8,   nm: 14, ad: 10.5,ph:13.5,cod:12, bc: 26, gap: 3,  mini: true },
+  '80x50':   { w: 80,  h: 50,  pad: '2mm',  font: 8.5,hdr: 9.5, sub: 7.5,  nm: 12.5,ad:9.5, ph: 11.5,cod:10.5,bc:22, gap: 2,  mini: true },
+  '58x40':   { w: 58,  h: 40,  pad: '1.5mm',font: 7.5,hdr: 8.5, sub: 6.5,  nm: 10.5,ad:8,   ph: 10,  cod: 9,  bc: 18, gap: 1.5,mini: true },
+  '50x25':   { w: 50,  h: 25,  pad: '1mm',  font: 6.5,hdr: 7.5, sub: 6,    nm: 8.5, ad:7,   ph: 8.5, cod: 7.5,bc: 12, gap: 1,  mini: true }
+};
+
+function labelSpec() { return LABEL_SPECS[S.settings.labelSize] || LABEL_SPECS.A6; }
+
 function labelHTML(o) {
-  const s = S.settings, b = bizHead(), k = KX[o.courierId];
-  const big = s.labelSize === 'A5';
+  const b = bizHead(), k = KX[o.courierId], sp = labelSpec();
   const cod = o.payMethod === 'cod' && o.codAmount > 0;
   const code = o.waybill || o.no;
   const units = o.lines.reduce((a, l) => a + l.qty, 0);
-  return `<div class="lb ${big ? 'big' : ''}">
-  <div class="top"><div><b>${esc(b.name)}</b><div class="m">${esc(b.addr).replace(/\n/g, ', ')} · ${esc(b.phone)}</div></div><div class="r">${k ? `<b>${esc(k.name)}</b>` : ''}<div class="m">${esc(o.date)}</div></div></div>
-  <div class="to"><div class="m">${t('DELIVER TO')}</div><div class="nm">${esc(o.cName)}</div><div class="ad">${esc(o.cAddress).replace(/\n/g, '<br>')}</div><div class="ct">${esc(o.cCity)}</div><div class="ph">☎ ${esc(o.cPhone)}</div></div>
-  <div class="cod ${cod ? 'on' : ''}">${cod ? `${t('COLLECT')}: ${money(o.codAmount)}` : t('PAID - DO NOT COLLECT')}</div>
-  <div class="bc">${barcodeSVG(code, big ? 70 : 52)}<div class="c b" style="letter-spacing:2px">${esc(code)}</div></div>
-  <div class="ft"><span>${t('Order')}: <b>${esc(o.no)}</b></span><span>${units} ${t('pcs')}</span>${o.channelRef ? `<span>${esc(o.channelRef)}</span>` : ''}</div></div>`;
+  const bizSub = [String(b.addr || '').replace(/\s*\n\s*/g, ', ').trim(), String(b.phone || '').trim()].filter(Boolean).join(' · ');
+  const addrParts = [String(o.cAddress || '').replace(/\s*\n\s*/g, ', ').trim(), String(o.cCity || '').trim()].filter(Boolean);
+  return `<div class="lb ${sp.mini ? 'mini' : ''}">
+  <div class="top">
+    <div class="from"><div class="bn">${esc(b.name)}</div>${bizSub && !sp.mini ? `<div class="m">${esc(bizSub)}</div>` : ''}</div>
+    <div class="r meta">${k ? `<div class="cr">${esc(k.name)}</div>` : ''}<div class="m">${esc(o.date)}</div></div>
+  </div>
+  <div class="to">
+    <div class="lbl-to">${t('DELIVER TO')}</div>
+    <div class="nm">${esc(o.cName)}</div>
+    ${sp.mini ? `<div class="ad">${esc(addrParts.join(', '))}</div>` : `${o.cAddress ? `<div class="ad">${esc(o.cAddress).replace(/\n/g, '<br>')}</div>` : ''}${o.cCity ? `<div class="ct">${esc(o.cCity)}</div>` : ''}`}
+    ${o.cPhone ? `<div class="ph">☎ ${esc(o.cPhone)}</div>` : ''}
+  </div>
+  <div class="bot">
+    <div class="cod ${cod ? 'on' : ''}">${cod ? `${t('COLLECT')}: ${money(o.codAmount)}` : t('PAID - DO NOT COLLECT')}</div>
+    <div class="bc">${barcodeSVG(code, sp.bc)}<div class="bcode">${esc(code)}</div></div>
+    <div class="ft"><span>${t('Order')}: <b>${esc(o.no)}</b></span><span>${units} ${t('pcs')}</span>${o.channelRef && !sp.mini ? `<span>${esc(o.channelRef)}</span>` : ''}</div>
+  </div>
+</div>`;
 }
 function labelCSS() {
-  const big = S.settings.labelSize === 'A5';
-  return `@page{size:${big ? 'A5' : 'A6'};margin:4mm}.lb{border:2px solid #000;padding:8px;font-size:${big ? 13 : 11}px;height:${big ? '200mm' : '140mm'};display:flex;flex-direction:column;gap:8px}
-  .lb .top{display:flex;justify-content:space-between;gap:8px;border-bottom:1px solid #000;padding-bottom:6px}.m{color:#444;font-size:${big ? 11 : 9.5}px}
-  .to{flex:1}.nm{font-size:${big ? 26 : 20}px;font-weight:800;line-height:1.1;margin:2px 0}.ad{font-size:${big ? 18 : 14}px;line-height:1.25}.ct{font-size:${big ? 22 : 17}px;font-weight:800}.ph{font-size:${big ? 22 : 17}px;font-weight:800;margin-top:4px}
-  .cod{border:2px solid #000;text-align:center;padding:6px;font-weight:800;font-size:${big ? 22 : 17}px}.cod.on{background:#000;color:#fff}
-  .ft{display:flex;justify-content:space-between;gap:6px;border-top:1px solid #000;padding-top:5px}`;
+  const sp = labelSpec();
+  const mg = sp.mini ? 1.5 : 3;
+  const innerH = r2(sp.h - mg * 2);
+  return `@page{size:${sp.w}mm ${sp.h}mm;margin:${mg}mm}
+  html,body{margin:0;padding:0;font-family:"Segoe UI","Nirmala UI","Iskoola Pota",Arial,sans-serif;color:#000;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .lb{border:1.5px solid #000;border-radius:3px;padding:${sp.pad};font-size:${sp.font}px;width:100%;height:${innerH}mm;display:flex;flex-direction:column;justify-content:space-between;gap:${sp.gap}px;overflow:hidden;box-sizing:border-box;break-inside:avoid;page-break-inside:avoid}
+  .lb .top{display:flex;justify-content:space-between;align-items:flex-start;gap:6px;border-bottom:1.5px solid #000;padding-bottom:${Math.max(2, sp.gap - 1)}px;flex:none}
+  .bn{font-size:${sp.hdr}px;font-weight:800;letter-spacing:.3px;line-height:1.15}
+  .cr{font-size:${sp.hdr}px;font-weight:800;line-height:1.15}
+  .m{color:#333;font-size:${sp.sub}px;line-height:1.2}
+  .to{flex:1 1 auto;min-height:0;overflow:hidden;display:flex;flex-direction:column;justify-content:center;gap:${sp.mini ? 1 : 3}px}
+  .lbl-to{font-size:${Math.max(6.5, sp.sub - 0.5)}px;font-weight:700;letter-spacing:.8px;color:#333;text-transform:uppercase}
+  .nm{font-size:${sp.nm}px;font-weight:800;line-height:1.15;letter-spacing:.1px}
+  .ad{font-size:${sp.ad}px;line-height:1.25;color:#111}
+  .ct{font-size:${Math.round(sp.ad * 1.15)}px;font-weight:700;line-height:1.2}
+  .ph{font-size:${sp.ph}px;font-weight:800;line-height:1.2;margin-top:2px;letter-spacing:.4px;font-variant-numeric:tabular-nums}
+  .bot{flex:none;display:flex;flex-direction:column;gap:${sp.gap}px}
+  .cod{border:1.5px solid #000;border-radius:2px;text-align:center;padding:${sp.mini ? 2 : 4}px;font-weight:800;font-size:${sp.cod}px;line-height:1.15}
+  .cod.on{background:#000;color:#fff}
+  .bc{line-height:1}.bcode{text-align:center;font-family:Consolas,"Courier New",monospace;font-weight:700;font-size:${Math.max(7.5, sp.font - 1)}px;letter-spacing:1.8px;margin-top:1px}
+  .ft{display:flex;justify-content:space-between;align-items:center;gap:4px;border-top:1px solid #000;padding-top:${sp.mini ? 2 : 4}px;font-size:${sp.sub}px;white-space:nowrap}`;
 }
 
 function printDoc(kind, o) {
@@ -157,4 +198,24 @@ function waText(o, kind) {
 function sendWA(o, kind) {
   if (!o.cPhone) { toast(t('This order has no phone number'), true); return; }
   window.open(waLink(o.cPhone, waText(o, kind)), '_blank');
+}
+function digitalItemsOf(o) {
+  return (o.lines || []).map(l => {
+    const vr = VX[l.variantId];
+    const kind = l.kind || (vr && vr.p ? vr.p.kind : 'physical');
+    const link = l.digitalLink || (vr ? ((vr.v && vr.v.digitalLink) || (vr.p && vr.p.digitalLink) || '') : '');
+    const note = l.digitalNote || (vr && vr.p ? (vr.p.digitalNote || '') : '');
+    return { l, kind, link, note };
+  }).filter(x => x.kind === 'digital' || x.kind === 'service' || !!x.link);
+}
+function waDigitalText(o) {
+  const s = S.settings, si = LANG === 'si';
+  const tpl = (si ? s.waDigitalSi : s.waDigital) || (si ? "ආයුබෝවන් {name}, {business} වෙතින් මිලදී ගත්තාට ස්තූතියි! ඔබගේ ඇණවුම ({order}) සඳහා Digital Product සබැඳි (Links) පහතින් ලබාගන්න:\n\n{links}\n\nස්තූතියි!" : "Hello {name}, thank you for purchasing from {business}! Here are your digital download/access links for order {order}:\n\n{links}\n\nThank you!");
+  const items = digitalItemsOf(o);
+  const links = items.map(x => `• ${x.l.name}${x.l.attrs ? ' (' + x.l.attrs + ')' : ''}${x.link ? '\n  🔗 ' + x.link : ''}${x.note ? '\n  📝 ' + x.note : ''}`).join('\n\n') || '-';
+  return tpl.replace(/\{name\}/g, o.cName).replace(/\{order\}/g, o.no).replace(/\{total\}/g, money(o.total)).replace(/\{business\}/g, s.businessName).replace(/\{links\}/g, links).replace(/\s+$/g, '');
+}
+function sendDigitalWA(o) {
+  if (!o.cPhone) { toast(t('This order has no phone number'), true); return; }
+  window.open(waLink(o.cPhone, waDigitalText(o)), '_blank');
 }

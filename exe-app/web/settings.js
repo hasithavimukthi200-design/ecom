@@ -14,12 +14,23 @@ PAGES.settings = {
     <div class="fld"><label>${t('Logo')}</label><div class="flex">${s.logo ? `<img src="${esc(s.logo)}" style="height:48px;background:#fff;border:1px solid var(--line);border-radius:6px">` : ''}<input type="file" id="logo" accept="image/*"><button class="link" id="logo-x">${t('Remove logo')}</button></div></div>
     <h2 class="sp14">${t('Currency & tax')}</h2><div class="row">${fld('Currency symbol', `<input name="currency" value="${esc(s.currency)}">`)}${fld('VAT registration no.', `<input name="vatNo" value="${esc(s.vatNo)}">`)}${fld('VAT rate %', `<input name="vatRate" type="number" min="0" max="100" step="0.01" value="${s.vatRate}">`)}</div>
     <label class="chk"><input type="checkbox" name="vatEnabled" ${s.vatEnabled ? 'checked' : ''}> ${t('Charge VAT on orders (shows as TAX INVOICE)')}</label><label class="chk"><input type="checkbox" name="vatInclusive" ${s.vatInclusive ? 'checked' : ''}> ${t('Prices already include VAT')}</label>
-    <h2 class="sp14">${t('Stock & warranty')}</h2><div class="row">${fld('Default warranty for new products (months)', `<input name="warrantyMonths" type="number" min="0" step="1" value="${s.warrantyMonths}">`)}${fld('Order number prefix', `<input name="orderPrefix" value="${esc(s.orderPrefix)}">`)}${fld('Default language', `<select name="defaultLang"><option value="en" ${s.defaultLang === 'en' ? 'selected' : ''}>English</option><option value="si" ${s.defaultLang === 'si' ? 'selected' : ''}>සිංහල</option></select>`)}</div>
+    <h2 class="sp14">${t('Stock & warranty')}</h2><div class="row">${fld('Default warranty for new products (months)', `<input name="warrantyMonths" type="number" min="0" step="1" value="${s.warrantyMonths}">`)}${fld('Order number prefix', `<input name="orderPrefix" value="${esc(s.orderPrefix)}">`)}${fld('Default language', `<select name="defaultLang"><option value="en" ${s.defaultLang === 'en' ? 'selected' : ''}>English</option><option value="si" ${s.defaultLang === 'si' ? 'selected' : ''}>සිංහල</option></select>`)}${fld('Theme', `<select name="theme">${THEMES.map(([k, l]) => `<option value="${k}" ${(s.theme || 'default') === k ? 'selected' : ''}>${esc(t(l))}</option>`).join('')}</select>`)}</div>
     <label class="chk"><input type="checkbox" name="allowNegative" ${s.allowNegative ? 'checked' : ''}> ${t('Allow selling when stock is 0 (stock goes negative)')}</label>${this.saveBtn()}`;
   },
   tab_printing() {
     const s = S.settings;
-    return `<div class="row">${fld('Thermal receipt paper', `<select name="thermalWidth"><option value="80" ${s.thermalWidth === 80 ? 'selected' : ''}>80 mm</option><option value="58" ${s.thermalWidth === 58 ? 'selected' : ''}>58 mm</option></select>`)}${fld('Courier label size', `<select name="labelSize"><option value="A6" ${s.labelSize === 'A6' ? 'selected' : ''}>A6 (105 x 148 mm)</option><option value="A5" ${s.labelSize === 'A5' ? 'selected' : ''}>A5 (148 x 210 mm)</option></select>`)}${fld('Invoice heading', `<input name="invTitle" value="${esc(s.invTitle)}" maxlength="30">`)}</div>
+    const labelSizes = [
+      ['A6', 'A6 (105 x 148 mm)'],
+      ['A5', 'A5 (148 x 210 mm)'],
+      ['4x6', '4 x 6 inch (102 x 152 mm Thermal)'],
+      ['100x150', '100 x 150 mm (Thermal)'],
+      ['100x100', '100 x 100 mm (Thermal Square)'],
+      ['100x70', '100 x 70 mm (Thermal Medium)'],
+      ['80x50', '80 x 50 mm (Barcode Printer)'],
+      ['58x40', '58 x 40 mm (Small Barcode)'],
+      ['50x25', '50 x 25 mm (Mini Barcode)']
+    ];
+    return `<div class="row">${fld('Thermal receipt paper', `<select name="thermalWidth"><option value="80" ${s.thermalWidth === 80 ? 'selected' : ''}>80 mm</option><option value="58" ${s.thermalWidth === 58 ? 'selected' : ''}>58 mm</option></select>`)}${fld('Courier label size', `<select name="labelSize">${labelSizes.map(([v, l]) => `<option value="${v}" ${s.labelSize === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`)}${fld('Invoice heading', `<input name="invTitle" value="${esc(s.invTitle)}" maxlength="30">`)}</div>
     ${fld('Invoice / receipt footer text', `<textarea name="invFooter" rows="3">${esc(s.invFooter)}</textarea>`)}
     <div class="hint">${t('In the print window choose your printer. For thermal printers set "Margins: None" if the browser adds extra space.')}</div>${this.saveBtn()}`;
   },
@@ -31,8 +42,9 @@ PAGES.settings = {
   tab_loyalty() {
     const s = S.settings;
     return `<h2>${t('Loyalty points')}</h2><div class="row">${fld('Spend this much (Rs.) to earn 1 point (0 = off)', `<input name="loyaltyEarnPer" type="number" min="0" step="1" value="${s.loyaltyEarnPer}">`)}${fld('Value of 1 point when redeemed (Rs.)', `<input name="loyaltyValue" type="number" min="0" step="0.01" value="${s.loyaltyValue}">`)}</div>
-    <h2 class="sp14">${t('WhatsApp messages')}</h2><div class="hint">${t('Placeholders')}: {name} {order} {total} {business} {courier} {waybill} {cod}</div>
-    ${fld('Order confirmation (English)', `<textarea name="waConfirm" rows="2">${esc(s.waConfirm)}</textarea>`)}${fld('Shipped / tracking (English)', `<textarea name="waShipped" rows="2">${esc(s.waShipped)}</textarea>`)}${fld('Order confirmation (Sinhala)', `<textarea name="waConfirmSi" rows="2">${esc(s.waConfirmSi)}</textarea>`)}${fld('Shipped / tracking (Sinhala)', `<textarea name="waShippedSi" rows="2">${esc(s.waShippedSi)}</textarea>`)}${this.saveBtn()}`;
+    <h2 class="sp14">${t('WhatsApp messages')}</h2><div class="hint">${t('Placeholders')}: {name} {order} {total} {business} {courier} {waybill} {cod} {links}</div>
+    ${fld('Order confirmation (English)', `<textarea name="waConfirm" rows="2">${esc(s.waConfirm)}</textarea>`)}${fld('Shipped / tracking (English)', `<textarea name="waShipped" rows="2">${esc(s.waShipped)}</textarea>`)}${fld('Digital product delivery (English)', `<textarea name="waDigital" rows="3">${esc(s.waDigital || '')}</textarea>`)}
+    ${fld('Order confirmation (Sinhala)', `<textarea name="waConfirmSi" rows="2">${esc(s.waConfirmSi)}</textarea>`)}${fld('Shipped / tracking (Sinhala)', `<textarea name="waShippedSi" rows="2">${esc(s.waShippedSi)}</textarea>`)}${fld('Digital product delivery (Sinhala)', `<textarea name="waDigitalSi" rows="3">${esc(s.waDigitalSi || '')}</textarea>`)}${this.saveBtn()}`;
   },
   tab_accounting() {
     const s = S.settings;
@@ -77,6 +89,7 @@ PAGES.settings = {
         // newly added rows have empty keys (server derives key from name)
       }
       if (UI.logoData !== undefined) { p.logo = UI.logoData; UI.logoData = undefined; }
+      if (p.theme) { applyTheme(p.theme); try { localStorage.setItem('lse_theme', THEME); } catch (e) {} }
       save(p);
     };
     const lg = $('#logo'); if (lg) lg.onchange = e => {

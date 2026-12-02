@@ -6,6 +6,7 @@ date_default_timezone_set((string)($cfg['timezone'] ?? 'Asia/Colombo'));
 
 require_once __DIR__ . '/lib/xlsx.php';
 require_once __DIR__ . '/lib/store.php';
+require_once __DIR__ . '/lib/social.php';
 require_once __DIR__ . '/lib/storage.php';
 
 function jsonOut(int $code, $data): void {
@@ -46,6 +47,9 @@ function resolveRoute(): string {
     $scriptDir = rtrim(str_replace('\\', '/', dirname((string)($_SERVER['SCRIPT_NAME'] ?? ''))), '/');
     if ($scriptDir !== '' && $scriptDir !== '/' && str_starts_with($path, $scriptDir)) {
         $path = substr($path, strlen($scriptDir));
+    }
+    if (str_starts_with($path, '/api.php')) {
+        $path = substr($path, 8);
     }
     return '/' . ltrim($path, '/');
 }
@@ -146,6 +150,59 @@ try {
             $storage->deleteSession($tok);
         }
         jsonOut(200, ['ok' => true]);
+    }
+
+    // Public social webhook & desktop bridge feed endpoints
+    if ($path === '/api/webhook/social') {
+        if ($method === 'GET') {
+            $mode = (string)($_GET['hub_mode'] ?? $_GET['hub.mode'] ?? '');
+            $tok = (string)($_GET['hub_verify_token'] ?? $_GET['hub.verify_token'] ?? '');
+            $chal = (string)($_GET['hub_challenge'] ?? $_GET['hub.challenge'] ?? '');
+            $verify = $storage->runLocked(false, fn(array $d) => (string)($d['settings']['social']['verifyToken'] ?? ''));
+            if ($mode === 'subscribe' && $verify !== '' && hash_equals($verify, $tok)) {
+                http_response_code(200);
+                echo $chal;
+                exit;
+            }
+            jsonOut(403, ['error' => 'Verification failed']);
+        }
+        if ($method === 'POST') {
+            $tok = lseFirstNonEmpty((string)($_GET['token'] ?? ''), (string)($_SERVER['HTTP_X_WEBHOOK_SECRET'] ?? ''));
+            $okTok = $storage->runLocked(false, function (array $d) use ($tok): bool {
+                $s1 = (string)($d['settings']['social']['webhookSecret'] ?? '');
+                $s2 = (string)($d['settings']['social']['verifyToken'] ?? '');
+                return $tok !== '' && (($s1 !== '' && hash_equals($s1, $tok)) || ($s2 !== '' && hash_equals($s2, $tok)));
+            });
+            if (!$okTok) {
+                jsonOut(401, ['error' => 'Invalid webhook token']);
+            }
+            $in = readJsonBody();
+            $events = lseExtractWebhookEvents($in);
+            if (count($events) === 0) {
+                jsonOut(200, ['ok' => true, 'inbox' => 0, 'orders' => 0]);
+            }
+            $res = $storage->runLocked(true, fn(array &$d) => lseIngestSocialEvents($d, $events));
+            jsonOut(200, ['ok' => true] + $res);
+        }
+    }
+
+    if ($method === 'GET' && $path === '/api/social/feed') {
+        $tok = lseFirstNonEmpty((string)($_GET['token'] ?? ''), (string)($_SERVER['HTTP_X_WEBHOOK_SECRET'] ?? ''));
+        $afterId = (int)($_GET['afterId'] ?? 0);
+        $items = $storage->runLocked(false, function (array $d) use ($tok, $afterId): array {
+            $sec = (string)($d['settings']['social']['webhookSecret'] ?? '');
+            if ($sec === '' || $tok === '' || !hash_equals($sec, $tok)) {
+                throw bad('Invalid token', 401);
+            }
+            $out = [];
+            foreach ($d['socialInbox'] ?? [] as $it) {
+                if ((int)($it['id'] ?? 0) > $afterId) {
+                    $out[] = $it;
+                }
+            }
+            return $out;
+        });
+        jsonOut(200, ['items' => $items]);
     }
 
     // Authenticated endpoints
@@ -422,6 +479,79 @@ try {
             $in = readJsonBody();
             $withAuth('money', true, function (array &$d) use ($in): void {
                 removeByID($d['codes'], (int)($in['id'] ?? 0));
+            });
+            jsonOut(200, ['ok' => true]);
+
+        // Promotions & Social Inbox
+        case 'POST /api/promotions/toggle':
+            $in = readJsonBody();
+            jsonOut(200, $withAuth('money', true, fn(array &$d) => handleTogglePromotion($d, $in)));
+
+        case 'POST /api/promotions':
+            $in = readJsonBody();
+            jsonOut(200, $withAuth('money', true, fn(array &$d) => handleSavePromotion($d, $in)));
+
+        case 'POST /api/promotions/delete':
+            $in = readJsonBody();
+            $withAuth('money', true, function (array &$d) use ($in): void {
+                removeByID($d['promotions'], (int)($in['id'] ?? 0));
+            });
+            jsonOut(200, ['ok' => true]);
+
+        case 'POST /api/social/test':
+            $in = readJsonBody();
+            if (trim((string)($in['message'] ?? '')) === '' && empty($in['items'])) {
+                throw bad('Enter a sample message to test');
+            }
+            $in['externalId'] = 'test-' . uniqid();
+            $res = $storage->runLocked(true, fn(array &$d) => lseIngestSocialEvents($d, [$in]));
+            jsonOut(200, $res);
+
+        case 'POST /api/social/sync':
+            $sc = $storage->runLocked(false, fn(array $d) => $d['settings']['social'] ?? []);
+            $events = [];
+            $errs = [];
+            if (!empty($sc['fbPageId']) && !empty($sc['fbToken'])) {
+                try {
+                    $events = array_merge($events, lseFetchMetaConversations('facebook', trim((string)$sc['fbPageId']), trim((string)$sc['fbToken'])));
+                } catch (Throwable $e) {
+                    $errs[] = 'Facebook: ' . $e->getMessage();
+                }
+            }
+            if (!empty($sc['igUserId']) && !empty($sc['igToken'])) {
+                try {
+                    $events = array_merge($events, lseFetchMetaConversations('instagram', trim((string)$sc['igUserId']), trim((string)$sc['igToken'])));
+                } catch (Throwable $e) {
+                    $errs[] = 'Instagram: ' . $e->getMessage();
+                }
+            }
+            $res = ['inbox' => 0, 'orders' => 0];
+            if (count($events) > 0) {
+                $res = $storage->runLocked(true, fn(array &$d) => lseIngestSocialEvents($d, $events));
+            }
+            jsonOut(200, $res + ['errors' => $errs]);
+
+        case 'POST /api/social/status':
+            $in = readJsonBody();
+            $withAuth('', true, function (array &$d) use ($in): void {
+                $id = (int)($in['id'] ?? 0);
+                $st = (string)($in['status'] ?? '');
+                foreach ($d['socialInbox'] as &$it) {
+                    if ((int)$it['id'] === $id) {
+                        if (in_array($st, ['new', 'ignored', 'converted'], true)) {
+                            $it['status'] = $st;
+                        }
+                        return;
+                    }
+                }
+                throw bad('Inbox item not found');
+            });
+            jsonOut(200, ['ok' => true]);
+
+        case 'POST /api/social/delete':
+            $in = readJsonBody();
+            $withAuth('admin', true, function (array &$d) use ($in): void {
+                removeByID($d['socialInbox'], (int)($in['id'] ?? 0));
             });
             jsonOut(200, ['ok' => true]);
 

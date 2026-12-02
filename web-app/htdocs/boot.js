@@ -4,6 +4,7 @@ async function bootLogin() {
   let b;
   try { b = await api('GET', '/api/boot'); } catch (e) { $('#app').innerHTML = `<div class="login"><div class="card">${esc(e.message)}</div></div>`; return; }
   if (!localStorage.getItem('lse_lang') && b.lang) { LANG = b.lang; }
+  if (typeof applyTheme === 'function') applyTheme(THEME);
   const logo = `<img src="logo.jpg" alt="">`;
   const setup = b.needSetup;
   $('#app').innerHTML = `<div class="login"><div class="card"><div class="logo">${logo}</div><h1 style="text-align:center;font-size:20px;letter-spacing:.5px">LUMISOFT <span style="color:var(--pri)">ECOM</span></h1>
@@ -29,5 +30,6 @@ async function bootLogin() {
 
 (async function init() {
   document.documentElement.lang = LANG === 'si' ? 'si' : 'en';
-  try { S = await api('GET', '/api/state'); index(); render(); } catch (e) { bootLogin(); }
+  if (typeof applyTheme === 'function') applyTheme(THEME);
+  try { S = await api('GET', '/api/state'); index(); if (!localStorage.getItem('lse_theme') && S.settings.theme) applyTheme(S.settings.theme); render(); } catch (e) { bootLogin(); }
 })();

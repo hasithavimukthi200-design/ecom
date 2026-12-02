@@ -107,6 +107,10 @@ function defaultSettings(): array {
         'loyaltyEarnPer' => 0.0,
         'loyaltyValue' => 1.0,
         'orderPrefix' => 'ORD-',
+        'theme' => 'default',
+        'promoActive' => false,
+        'promoTitle' => '',
+        'social' => function_exists('lseDefaultSocialConfig') ? lseDefaultSocialConfig() : [],
         'expenseCats' => ['Rent', 'Salaries', 'Utilities', 'Packaging', 'Transport', 'Software / Internet', 'Repairs', 'Taxes & fees', 'Other'],
         'openingCash' => 0.0,
         'openingBank' => 0.0,
@@ -121,8 +125,10 @@ function defaultSettings(): array {
         ],
         'waConfirm' => 'Hello {name}, your order {order} is confirmed. Total: {total}. Thank you for shopping with {business}!',
         'waShipped' => 'Hello {name}, your order {order} has been shipped via {courier}. Tracking/Waybill: {waybill}. {cod}',
+        'waDigital' => "Hello {name}, thank you for purchasing from {business}! Here are your digital download/access links for order {order}:\n\n{links}\n\nThank you!",
         'waConfirmSi' => 'ආයුබෝවන් {name}, ඔබගේ ඇණවුම {order} තහවුරු කළා. මුළු මුදල {total}. {business} වෙතින් ගත්තාට ස්තූතියි!',
         'waShippedSi' => 'ආයුබෝවන් {name}, ඔබගේ ඇණවුම {order} {courier} මගින් යවා ඇත. Waybill: {waybill}. {cod}',
+        'waDigitalSi' => "ආයුබෝවන් {name}, {business} වෙතින් මිලදී ගත්තාට ස්තූතියි! ඔබගේ ඇණවුම ({order}) සඳහා Digital Product සබැඳි (Links) පහතින් ලබාගන්න:\n\n{links}\n\nස්තූතියි!",
     ];
 }
 
@@ -138,6 +144,8 @@ function defaultData(): array {
         'suppliers' => [],
         'couriers' => [],
         'codes' => [],
+        'promotions' => [],
+        'socialInbox' => [],
         'orders' => [],
         'returns' => [],
         'remits' => [],
@@ -159,6 +167,11 @@ function normalizeData(array $d): array {
     $d['version'] = (int)($d['version'] ?? 1);
     $d['settings'] = array_merge($def['settings'], is_array($d['settings'] ?? null) ? $d['settings'] : []);
     if (empty($d['settings']['orderPrefix'])) $d['settings']['orderPrefix'] = 'ORD-';
+    if (empty($d['settings']['theme'])) $d['settings']['theme'] = 'default';
+    $defSoc = function_exists('lseDefaultSocialConfig') ? lseDefaultSocialConfig() : [];
+    $d['settings']['social'] = array_merge($defSoc, is_array($d['settings']['social'] ?? null) ? $d['settings']['social'] : []);
+    if (empty($d['settings']['social']['webhookSecret'])) $d['settings']['social']['webhookSecret'] = lseRandHex(16);
+    if (empty($d['settings']['social']['verifyToken'])) $d['settings']['social']['verifyToken'] = lseRandHex(12);
     if (!isset($d['settings']['expenseCats']) || !is_array($d['settings']['expenseCats'])) {
         $d['settings']['expenseCats'] = $def['settings']['expenseCats'];
     }
@@ -171,7 +184,7 @@ function normalizeData(array $d): array {
     }
     unset($d['purchaseOrders'], $d['quotations']);
 
-    foreach (['locations', 'products', 'customers', 'suppliers', 'couriers', 'codes', 'orders', 'returns', 'remits', 'ads', 'moves', 'purchases', 'users', 'pos', 'supPays', 'pReturns', 'expenses', 'takes', 'audit'] as $k) {
+    foreach (['locations', 'products', 'customers', 'suppliers', 'couriers', 'codes', 'promotions', 'socialInbox', 'orders', 'returns', 'remits', 'ads', 'moves', 'purchases', 'users', 'pos', 'supPays', 'pReturns', 'expenses', 'takes', 'audit'] as $k) {
         $d[$k] = array_values(is_array($d[$k] ?? null) ? $d[$k] : []);
     }
     return $d;
@@ -456,11 +469,23 @@ function computeOrder(array $d, array &$o): void {
     if ((float)($o['manualDisc'] ?? 0) < 0) {
         $o['manualDisc'] = 0.0;
     }
+    $o['promoDisc'] = 0.0;
+    $promoId = (int)($o['promoId'] ?? 0);
+    if ($promoId !== 0) {
+        $pr = promoByID($d, $promoId);
+        if ($pr === null) {
+            throw bad('Selected promotion no longer exists');
+        }
+        $o['promoName'] = (string)$pr['name'];
+        $o['promoDisc'] = calcPromoDiscount($d, $pr, $o);
+    } else {
+        $o['promoName'] = '';
+    }
     $o['pointsValue'] = 0.0;
     if ((float)($o['pointsUsed'] ?? 0) > 0) {
         $o['pointsValue'] = lseRound2((float)$o['pointsUsed'] * (float)($st['loyaltyValue'] ?? 1));
     }
-    $net = $sub - (float)$o['codeDisc'] - (float)$o['manualDisc'] - (float)$o['pointsValue'];
+    $net = $sub - (float)$o['codeDisc'] - (float)$o['promoDisc'] - (float)$o['manualDisc'] - (float)$o['pointsValue'];
     if ($net < 0) {
         throw bad('Discounts are more than the order value');
     }
@@ -583,6 +608,8 @@ function buildAppState(array $d, array $u, Storage $storage): array {
         'customers' => $d['customers'],
         'couriers' => $d['couriers'],
         'codes' => $d['codes'],
+        'promotions' => $d['promotions'],
+        'socialInbox' => $d['socialInbox'],
         'returns' => $d['returns'],
         'takes' => $d['takes'],
         'app' => [
@@ -784,6 +811,7 @@ function handleSaveProduct(array &$d, array $in): array {
             'price' => $price,
             'cost' => $cost,
             'reorder' => $reorder,
+            'digitalLink' => trim((string)($v['digitalLink'] ?? '')),
         ];
     }
     foreach ($oldVars as $ovid => $_) {
@@ -815,6 +843,8 @@ function handleSaveProduct(array &$d, array $in): array {
         'isBundle' => $isBundle,
         'bundle' => $bundle,
         'variants' => $variants,
+        'digitalLink' => trim((string)($in['digitalLink'] ?? '')),
+        'digitalNote' => trim((string)($in['digitalNote'] ?? '')),
         'notes' => (string)($in['notes'] ?? ''),
     ];
     upsertByID($d['products'], $newID, $prod);
@@ -1745,8 +1775,8 @@ function buildOrderAndCommit(array &$d, array $in, ?array $old, array $u): array
     $o = $old !== null ? $old : [
         'id' => 0, 'no' => '', 'date' => '', 'created' => lseNowStr(), 'channel' => '', 'channelRef' => '',
         'customerId' => 0, 'cName' => '', 'cPhone' => '', 'cAddress' => '', 'cCity' => '', 'locId' => 0,
-        'lines' => [], 'subtotal' => 0.0, 'codeDisc' => 0.0, 'code' => '', 'manualDisc' => 0.0,
-        'pointsUsed' => 0.0, 'pointsValue' => 0.0, 'vat' => 0.0, 'shipping' => 0.0, 'total' => 0.0,
+        'lines' => [], 'subtotal' => 0.0, 'codeDisc' => 0.0, 'code' => '', 'promoId' => 0, 'promoName' => '', 'promoDisc' => 0.0,
+        'manualDisc' => 0.0, 'pointsUsed' => 0.0, 'pointsValue' => 0.0, 'vat' => 0.0, 'shipping' => 0.0, 'total' => 0.0,
         'payMethod' => 'cash', 'payments' => [], 'paid' => 0.0, 'status' => 'new', 'courierId' => 0,
         'waybill' => '', 'courierFee' => 0.0, 'codAmount' => 0.0, 'codStatus' => '', 'commission' => 0.0,
         'notes' => '', 'history' => [], 'by' => (string)$u['name'], 'pointsGiven' => 0.0,
@@ -1757,6 +1787,11 @@ function buildOrderAndCommit(array &$d, array $in, ?array $old, array $u): array
     $o['channelRef'] = trim((string)($in['channelRef'] ?? ''));
     $o['locId'] = $loc;
     $o['code'] = trim((string)($in['code'] ?? ''));
+    $inPromoId = (int)($in['promoId'] ?? 0);
+    if ($inPromoId !== 0 && empty($d['settings']['promoActive']) && ($old === null || (int)($old['promoId'] ?? 0) !== $inPromoId)) {
+        throw bad('Activate Promotion mode before applying a promotion discount');
+    }
+    $o['promoId'] = $inPromoId;
     $o['manualDisc'] = (float)($in['manualDisc'] ?? 0);
     $o['pointsUsed'] = (float)($in['pointsUsed'] ?? 0);
     $o['shipping'] = (float)($in['shipping'] ?? 0);
@@ -1787,6 +1822,9 @@ function buildOrderAndCommit(array &$d, array $in, ?array $old, array $u): array
             'name' => $p['name'],
             'sku' => $v['sku'],
             'attrs' => $v['attrs'] ?? '',
+            'kind' => (string)($p['kind'] ?? 'physical'),
+            'digitalLink' => lseFirstNonEmpty(trim((string)($l['digitalLink'] ?? '')), trim((string)($v['digitalLink'] ?? '')), trim((string)($p['digitalLink'] ?? ''))),
+            'digitalNote' => lseFirstNonEmpty(trim((string)($l['digitalNote'] ?? '')), trim((string)($p['digitalNote'] ?? ''))),
             'qty' => (int)($l['qty'] ?? 0),
             'price' => (float)($l['price'] ?? 0),
             'discount' => (float)($l['discount'] ?? 0),
@@ -1942,6 +1980,18 @@ function buildOrderAndCommit(array &$d, array $in, ?array $old, array $u): array
         }
     }
     awardPoints($d, $o);
+    if ($old === null && !empty($in['inboxId'])) {
+        $ibid = (int)$in['inboxId'];
+        foreach ($d['socialInbox'] as &$ib) {
+            if ((int)$ib['id'] === $ibid) {
+                $ib['status'] = 'converted';
+                $ib['orderId'] = (int)$o['id'];
+                $ib['orderNo'] = (string)$o['no'];
+                break;
+            }
+        }
+        unset($ib);
+    }
 
     return $o;
 }
@@ -2527,6 +2577,94 @@ function handleSaveCode(array &$d, array $in): void {
     ]);
 }
 
+function promoByID(array $d, int $id): ?array {
+    foreach ($d['promotions'] ?? [] as $p) {
+        if ((int)($p['id'] ?? 0) === $id) {
+            return $p;
+        }
+    }
+    return null;
+}
+
+function calcPromoDiscount(array $d, array $pr, array $o): float {
+    if (empty($pr['active'])) {
+        throw bad('Promotion "' . ($pr['name'] ?? '') . '" is switched off');
+    }
+    $td = lseToday();
+    if (!empty($pr['startDate']) && (string)$pr['startDate'] > $td) {
+        throw bad('Promotion "' . ($pr['name'] ?? '') . '" has not started yet');
+    }
+    if (!empty($pr['endDate']) && (string)$pr['endDate'] < $td) {
+        throw bad('Promotion "' . ($pr['name'] ?? '') . '" has expired');
+    }
+    if (!empty($pr['channel']) && strcasecmp((string)$pr['channel'], (string)($o['channel'] ?? '')) !== 0) {
+        throw bad('Promotion "' . ($pr['name'] ?? '') . '" applies only to ' . $pr['channel']);
+    }
+    $sub = (float)($o['subtotal'] ?? 0);
+    if ($sub < (float)($pr['minTotal'] ?? 0)) {
+        throw bad(sprintf('Promotion "%s" needs a minimum order of %.2f', $pr['name'] ?? '', (float)($pr['minTotal'] ?? 0)));
+    }
+    $elig = $sub;
+    $cat = trim((string)($pr['category'] ?? ''));
+    if ($cat !== '') {
+        $elig = 0.0;
+        $vidx = reindexVidx($d);
+        foreach ($o['lines'] ?? [] as $l) {
+            $vid = (int)($l['variantId'] ?? 0);
+            if (isset($vidx[$vid]) && strcasecmp(trim((string)($d['products'][$vidx[$vid][0]]['category'] ?? '')), $cat) === 0) {
+                $elig += (int)$l['qty'] * (float)$l['price'] - (float)($l['discount'] ?? 0);
+            }
+        }
+        $elig = lseRound2($elig);
+        if ($elig <= 0) {
+            throw bad('No items in category "' . $cat . '" match promotion "' . ($pr['name'] ?? '') . '"');
+        }
+    }
+    $val = (float)($pr['value'] ?? 0);
+    $disc = (($pr['type'] ?? '') === 'percent') ? lseRound2($elig * $val / 100.0) : $val;
+    return lseRound2(min($disc, $elig));
+}
+
+function handleTogglePromotion(array &$d, array $in): array {
+    $d['settings']['promoActive'] = !empty($in['active']);
+    if (isset($in['title']) && trim((string)$in['title']) !== '') {
+        $d['settings']['promoTitle'] = trim((string)$in['title']);
+    }
+    return ['promoActive' => !empty($d['settings']['promoActive']), 'promoTitle' => (string)($d['settings']['promoTitle'] ?? '')];
+}
+
+function handleSavePromotion(array &$d, array $in): array {
+    if (empty($d['settings']['promoActive'])) {
+        throw bad('Activate Promotion first before adding or editing promotion discounts');
+    }
+    $name = trim((string)($in['name'] ?? ''));
+    if ($name === '') {
+        throw bad('Enter a promotion discount name');
+    }
+    $type = (($in['type'] ?? '') === 'fixed') ? 'fixed' : 'percent';
+    $val = (float)($in['value'] ?? 0);
+    if ($val <= 0 || ($type === 'percent' && $val > 100)) {
+        throw bad('Check the discount value');
+    }
+    $id = (int)($in['id'] ?? 0);
+    if ($id === 0) {
+        $id = nextID($d, 'promo');
+    }
+    upsertByID($d['promotions'], $id, [
+        'id' => $id,
+        'name' => $name,
+        'type' => $type,
+        'value' => $val,
+        'minTotal' => max(0.0, (float)($in['minTotal'] ?? 0)),
+        'channel' => trim((string)($in['channel'] ?? '')),
+        'category' => trim((string)($in['category'] ?? '')),
+        'startDate' => trim((string)($in['startDate'] ?? '')),
+        'endDate' => trim((string)($in['endDate'] ?? '')),
+        'active' => array_key_exists('active', $in) ? !empty($in['active']) : true,
+    ]);
+    return ['id' => $id];
+}
+
 function handleSaveSettings(array &$d, array $in): void {
     $st = array_merge($d['settings'], $in);
     $st['businessName'] = trim((string)($st['businessName'] ?? ''));
@@ -2535,12 +2673,21 @@ function handleSaveSettings(array &$d, array $in): void {
     }
     $st['thermalWidth'] = ((int)($st['thermalWidth'] ?? 80) === 58) ? 58 : 80;
     $ls = trim((string)($st['labelSize'] ?? 'A6'));
-    if (in_array($ls, ['A6', 'A5', '4x6', '100x100', '80x50', '58x40', '50x25', '40x30', '38x25'], true)) {
+    if (in_array($ls, ['A6', 'A5', '4x6', '100x150', '100x100', '100x70', '80x50', '58x40', '50x25'], true)) {
         $st['labelSize'] = $ls;
     } else {
         $st['labelSize'] = 'A6';
     }
     $st['defaultLang'] = (($st['defaultLang'] ?? '') === 'si') ? 'si' : 'en';
+    $th = (string)($st['theme'] ?? 'default');
+    $st['theme'] = in_array($th, ['default', 'dark', 'light', 'christmas', 'newyear'], true) ? $th : 'default';
+    $st['promoTitle'] = trim((string)($st['promoTitle'] ?? ''));
+    $st['promoActive'] = !empty($st['promoActive']);
+    $oldSoc = is_array($d['settings']['social'] ?? null) ? $d['settings']['social'] : [];
+    $inSoc = is_array($st['social'] ?? null) ? $st['social'] : [];
+    $st['social'] = array_merge($oldSoc, $inSoc);
+    if (empty($st['social']['webhookSecret'])) $st['social']['webhookSecret'] = $oldSoc['webhookSecret'] ?? lseRandHex(16);
+    if (empty($st['social']['verifyToken'])) $st['social']['verifyToken'] = $oldSoc['verifyToken'] ?? lseRandHex(12);
     $st['orderPrefix'] = strtoupper(lseFirstNonEmpty((string)($st['orderPrefix'] ?? ''), 'ORD-'));
     $st['vatRate'] = (float)($st['vatRate'] ?? 0);
     if ($st['vatRate'] < 0 || $st['vatRate'] > 100) {

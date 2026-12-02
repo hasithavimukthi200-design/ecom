@@ -199,9 +199,11 @@ func (a *App) state(u *User) map[string]any {
 		"locations": d.Locations,
 		"stock":     d.Stock,
 		"customers": d.Customers,
-		"couriers":  d.Couriers,
-		"codes":     d.Codes,
-		"returns":   d.Returns,
+		"couriers":    d.Couriers,
+		"codes":       d.Codes,
+		"promotions":  d.Promotions,
+		"socialInbox": d.SocialInbox,
+		"returns":     d.Returns,
 		"takes":     d.Takes,
 		"app":       map[string]any{"name": appName, "version": appVersion, "dataDir": s.dir, "lan": a.cfg.LAN, "port": a.cfg.Port, "urls": lanURLs(a.cfg.Port)},
 	}
@@ -355,6 +357,7 @@ func main() {
 	}
 	a := &App{st: st, cfg: cfg, cfgPath: cfgPath, sessions: map[string]*sess{}, quit: make(chan struct{})}
 	go a.autosaver()
+	go a.socialPoller()
 
 	mux := http.NewServeMux()
 	a.routes(mux)
@@ -515,11 +518,23 @@ func (a *App) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/remit", a.h("money", true, a.saveRemit))
 	mux.HandleFunc("POST /api/remit/delete", a.h("money", true, a.deleteRemit))
 
-	// marketing, codes
+	// marketing, codes & promotions
 	mux.HandleFunc("POST /api/ads", a.h("money", true, a.saveAd))
 	mux.HandleFunc("POST /api/ads/delete", a.h("money", true, a.deleteAd))
 	mux.HandleFunc("POST /api/codes", a.h("money", true, a.saveCode))
 	mux.HandleFunc("POST /api/codes/delete", a.h("money", true, a.deleteCode))
+	mux.HandleFunc("POST /api/promotions/toggle", a.h("money", true, a.togglePromotion))
+	mux.HandleFunc("POST /api/promotions", a.h("money", true, a.savePromotion))
+	mux.HandleFunc("POST /api/promotions/delete", a.h("money", true, a.deletePromotion))
+
+	// social links & auto-orders (webhooks + sync)
+	mux.HandleFunc("GET /api/webhook/social", a.webhookSocial)
+	mux.HandleFunc("POST /api/webhook/social", a.webhookSocial)
+	mux.HandleFunc("GET /api/social/feed", a.socialFeed)
+	mux.HandleFunc("POST /api/social/sync", a.h("", false, a.socialSync))
+	mux.HandleFunc("POST /api/social/test", a.h("", false, a.socialTest))
+	mux.HandleFunc("POST /api/social/status", a.h("", true, a.socialStatus))
+	mux.HandleFunc("POST /api/social/delete", a.h("admin", true, a.socialDelete))
 
 	// admin
 	mux.HandleFunc("POST /api/settings", a.h("admin", true, a.saveSettings))

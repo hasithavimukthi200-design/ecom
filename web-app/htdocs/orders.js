@@ -8,6 +8,7 @@ function lowStock() {
   }
   return out.sort((a, b) => a.total - b.total);
 }
+const isDigitalOrder = o => (o.lines || []).length > 0 && o.lines.every(l => (l.kind || ((VX[l.variantId] || { p: {} }).p.kind)) === 'digital');
 const liveOrders = () => S.orders.filter(o => !o.cancelled && o.status !== 'returned');
 
 function barChart(days) {
@@ -40,7 +41,10 @@ PAGES.dashboard = {
     live.filter(o => o.date >= d30).forEach(o => { const c = chs[o.channel] || (chs[o.channel] = { n: 0, v: 0 }); c.n++; c.v += o.total; });
     const chRows = Object.entries(chs).sort((a, b) => b[1].v - a[1].v), chMax = Math.max(1, ...chRows.map(r => r[1].v));
     const attention = S.orders.filter(o => !o.cancelled && ['new', 'confirmed', 'packed'].includes(o.status)).sort((a, b) => a.id - b.id).slice(0, 8);
-    return `<div class="grid gA">
+    const inboxWait = (S.socialInbox || []).filter(x => x.status === 'new').length;
+    const promoOn = !!S.settings.promoActive;
+    const topStrip = (inboxWait > 0 || promoOn) ? `<div class="bar">${promoOn ? `<span class="promo-pill on" id="d-promo">🎉 ${esc(S.settings.promoTitle || t('Promotion Active'))}</span>` : ''}${inboxWait > 0 ? `<button class="btn pri sm" id="d-soc">🔗 ${inboxWait} ${t('new incoming FB/WA/IG orders waiting')}</button>` : ''}</div>` : '';
+    return `${topStrip}<div class="grid gA">
       <div class="card kpi"><div class="l">${t("Today's orders")}</div><div class="n">${tOrders.length}</div><div class="d">${money(sales)}</div></div>
       <div class="card kpi ${toPack ? 'warn' : ''}"><div class="l">${t('To pack / process')}</div><div class="n">${toPack}</div><div class="d">${t('new, confirmed, packed')}</div></div>
       <div class="card kpi"><div class="l">${t('On the way')}</div><div class="n">${transit}</div><div class="d">${t('shipped, not delivered')}</div></div>
@@ -48,10 +52,14 @@ PAGES.dashboard = {
       <div class="card kpi ${low.length ? 'bad' : 'ok'}"><div class="l">${t('Low stock items')}</div><div class="n">${low.length}</div><div class="d">${t('at or below reorder level')}</div></div></div>
     <div class="grid g2 sp14"><div class="card"><h2>${t('Sales - last 14 days')}</h2>${barChart(days)}</div>
       <div class="card"><h2>${t('Channels - last 30 days')}</h2>${chRows.length ? chRows.map(([k, c]) => `<div style="margin:8px 0"><div class="flex"><b>${esc(chName(k))}</b><span class="muted small" style="margin-left:auto">${c.n} ${t('orders')} · ${money(c.v)}</span></div><div style="height:8px;background:var(--line);border-radius:5px;margin-top:4px"><div style="height:8px;width:${Math.round(c.v / chMax * 100)}%;background:var(--pri);border-radius:5px"></div></div></div>`).join('') : empty('No orders in this period yet.')}</div></div>
-    <div class="grid g2 sp14"><div class="card"><h2>${t('Orders waiting for action')}</h2>${attention.length ? `<table>${attention.map(o => `<tr class="click" data-open="${o.id}"><td><b>${esc(o.no)}</b><div class="muted small">${esc(o.date)}</div></td><td>${esc(o.cName)}</td><td>${stBadge(o.status)}</td><td class="num">${money(o.total)}</td></tr>`).join('')}</table>` : empty('Nothing waiting. All caught up!')}</div>
+    <div class="grid g2 sp14"><div class="card"><h2>${t('Orders waiting for action')}</h2>${attention.length ? `<table>${attention.map(o => `<tr class="click" data-open="${o.id}"><td><b>${esc(o.no)}</b>${isDigitalOrder(o) ? ' <span class="badge b-new">⚡ Digital</span>' : ''}<div class="muted small">${esc(o.date)}</div></td><td>${esc(o.cName)}</td><td>${stBadge(o.status)}</td><td class="num">${money(o.total)}</td></tr>`).join('')}</table>` : empty('Nothing waiting. All caught up!')}</div>
       <div class="card"><h2>${t('Low stock')}</h2>${low.length ? `<table>${low.slice(0, 8).map(x => `<tr><td>${esc(x.p.name)} <span class="muted">${esc(x.v.attrs)}</span><div class="muted small">${esc(x.v.sku)}</div></td><td class="num"><span class="badge ${x.total <= 0 ? 'b-bad' : 'b-warn'}">${x.total}</span></td><td class="num muted small">${t('reorder at')} ${x.v.reorder}</td></tr>`).join('')}</table>` : empty('All items are well stocked.')}</div></div>`;
   },
-  mount(el) { $$('[data-open]', el).forEach(r => r.onclick = () => openOrder(+r.dataset.open)); }
+  mount(el) {
+    $$('[data-open]', el).forEach(r => r.onclick = () => openOrder(+r.dataset.open));
+    const ds = $('#d-soc'); if (ds) ds.onclick = () => { location.hash = '#/social'; };
+    const dp = $('#d-promo'); if (dp) dp.onclick = () => { if (can('money')) { UI.marketing = Object.assign(UI.marketing || {}, { tab: 'promos' }); location.hash = '#/marketing'; } };
+  }
 };
 
 // ====== Orders list ======
@@ -87,7 +95,7 @@ PAGES.orders = {
       <button class="link" id="o-clr">${t('Clear filters')}</button><span class="sp"></span>
       ${selN ? `<span class="muted">${selN} ${t('selected')}</span><button class="btn sm" id="b-lab">${t('Print labels')}</button><button class="btn sm" id="b-slip">${t('Print packing slips')}</button><button class="btn sm" id="b-pack">${t('Mark as packed')}</button>` : ''}`)}
     <div class="tw">${shown.length ? `<table><thead><tr><th><input type="checkbox" id="o-all"></th><th>${t('Order')}</th><th>${t('Date')}</th><th>${t('Customer')}</th><th>${t('Channel')}</th><th>${t('Courier')}</th><th class="num">${t('Total')}</th><th class="num">${t('Balance')}</th><th>${t('Status')}</th></tr></thead><tbody>
-      ${shown.map(o => { const k = KX[o.courierId], bal = orderBal(o); return `<tr class="click" data-open="${o.id}"><td data-stop><input type="checkbox" class="o-sel" data-id="${o.id}" ${u.sel[o.id] ? 'checked' : ''}></td><td><b>${esc(o.no)}</b>${o.channelRef ? `<div class="muted small">${esc(o.channelRef)}</div>` : ''}</td><td>${esc(o.date)}</td><td>${esc(o.cName)}<div class="muted small">${esc(o.cPhone)}${o.cCity ? ' · ' + esc(o.cCity) : ''}</div></td><td>${esc(chName(o.channel))}</td><td>${k ? esc(k.name) : '<span class="muted">-</span>'}${o.waybill ? `<div class="muted small">${esc(o.waybill)}</div>` : ''}</td><td class="num">${money(o.total)}</td><td class="num">${o.cancelled ? '-' : bal > 0.005 ? `<span class="badge ${o.payMethod === 'cod' ? 'b-warn' : 'b-bad'}">${o.payMethod === 'cod' ? 'COD ' : ''}${money(bal)}</span>` : `<span class="badge b-ok">${t('Paid')}</span>`}</td><td>${stBadge(o.cancelled ? 'cancelled' : o.status)}</td></tr>`; }).join('')}</tbody></table>` : empty('No orders match.')}</div>
+      ${shown.map(o => { const k = KX[o.courierId], bal = orderBal(o), dig = isDigitalOrder(o); return `<tr class="click" data-open="${o.id}"><td data-stop><input type="checkbox" class="o-sel" data-id="${o.id}" ${u.sel[o.id] ? 'checked' : ''}></td><td><b>${esc(o.no)}</b>${dig ? ' <span class="badge b-new">⚡ Digital</span>' : ''}${o.channelRef ? `<div class="muted small">${esc(o.channelRef)}</div>` : ''}</td><td>${esc(o.date)}</td><td>${esc(o.cName)}<div class="muted small">${esc(o.cPhone)}${o.cCity ? ' · ' + esc(o.cCity) : ''}</div></td><td>${esc(chName(o.channel))}</td><td>${dig ? `<span class="badge b-new">💬 WhatsApp Link</span>` : k ? esc(k.name) : '<span class="muted">-</span>'}${o.waybill ? `<div class="muted small">${esc(o.waybill)}</div>` : ''}</td><td class="num">${money(o.total)}</td><td class="num">${o.cancelled ? '-' : bal > 0.005 ? `<span class="badge ${o.payMethod === 'cod' ? 'b-warn' : 'b-bad'}">${o.payMethod === 'cod' ? 'COD ' : ''}${money(bal)}</span>` : `<span class="badge b-ok">${t('Paid')}</span>`}</td><td>${stBadge(o.cancelled ? 'cancelled' : o.status)}</td></tr>`; }).join('')}</tbody></table>` : empty('No orders match.')}</div>
     ${total > shown.length ? `<div class="sp14 right"><span class="muted">${shown.length} / ${total}</span> <button class="btn" id="o-more">${t('Show more')}</button></div>` : ''}`;
   },
   mount(el) {
@@ -117,6 +125,29 @@ PAGES.orders = {
 };
 
 // ====== Order form (new / edit) ======
+function promoEligibleAmt(pr, st) {
+  if (!pr.category) return st.lines.reduce((a, l) => a + l.qty * l.price - (l.discount || 0), 0);
+  const cat = pr.category.trim().toLowerCase();
+  return r2(st.lines.reduce((a, l) => {
+    const vr = VX[l.variantId];
+    return a + (vr && (vr.p.category || '').trim().toLowerCase() === cat ? l.qty * l.price - (l.discount || 0) : 0);
+  }, 0));
+}
+
+function calcPromoForCart(pr, st, sub) {
+  if (!pr) return { disc: 0, err: t('Promotion not found') };
+  if (!pr.active) return { disc: 0, err: t('Promotion is switched off') };
+  const td = today();
+  if (pr.startDate && pr.startDate > td) return { disc: 0, err: t('Promotion has not started yet') };
+  if (pr.endDate && pr.endDate < td) return { disc: 0, err: t('Promotion has expired') };
+  if (pr.channel && st.channel && pr.channel.toLowerCase() !== st.channel.toLowerCase()) return { disc: 0, err: t('Applies only to') + ' ' + chName(pr.channel) };
+  if (sub < (pr.minTotal || 0)) return { disc: 0, err: t('Minimum order') + ' ' + money(pr.minTotal) };
+  const elig = r2(promoEligibleAmt(pr, st));
+  if (pr.category && elig <= 0) return { disc: 0, err: t('No matching category items') };
+  const disc = pr.type === 'percent' ? r2(elig * pr.value / 100) : Math.min(pr.value, elig);
+  return { disc: r2(disc), err: '' };
+}
+
 function computeTotals(st) {
   const s = S.settings;
   let sub = 0;
@@ -132,34 +163,50 @@ function computeTotals(st) {
     else if (sub < dc.minTotal) codeErr = t('Minimum order') + ' ' + money(dc.minTotal);
     else codeDisc = dc.type === 'percent' ? r2(sub * dc.value / 100) : Math.min(dc.value, sub);
   }
+  let promoDisc = 0, promoName = '', promoErr = '';
+  if (st.promoId) {
+    const pr = (S.promotions || []).find(p => p.id === +st.promoId);
+    const res = calcPromoForCart(pr, st, sub);
+    promoDisc = res.disc; promoErr = res.err; promoName = pr ? pr.name : '';
+  }
   const pv = st.points > 0 ? r2(st.points * s.loyaltyValue) : 0;
-  const net = sub - codeDisc - st.manualDisc - pv;
+  const net = sub - codeDisc - promoDisc - st.manualDisc - pv;
   let vat = 0, total = net;
   if (s.vatEnabled && s.vatRate > 0) {
     if (s.vatInclusive) vat = r2(net - net / (1 + s.vatRate / 100));
     else { vat = r2(net * s.vatRate / 100); total = net + vat; }
   }
   total = r2(total + st.shipping);
-  return { sub, codeDisc, codeErr, pv, net: r2(net), vat, total };
+  return { sub, codeDisc, codeErr, promoDisc, promoName, promoErr, pv, net: r2(net), vat, total };
 }
 
-function orderForm(editId) {
+function orderForm(editId, prefill) {
   const ex = editId ? OX[editId] : null;
+  const pf = prefill || null;
   const defLoc = ex ? ex.locId : (S.locations[0] || {}).id;
+  let initCust = ex ? ex.customerId : 0;
+  if (!ex && pf && pf.cPhone) {
+    const nd = pf.cPhone.replace(/\D/g, '').replace(/^94/, '0');
+    const mc = S.customers.find(c => (c.phone || '').replace(/\D/g, '').replace(/^94/, '0') === nd);
+    if (mc) initCust = mc.id;
+  }
   const st = {
-    editing: ex, customerId: ex ? ex.customerId : 0,
-    lines: ex ? ex.lines.map(l => ({ variantId: l.variantId, qty: l.qty, price: l.price, discount: l.discount || 0, warranty: l.warranty })) : [],
-    code: ex ? ex.code : '', manualDisc: ex ? ex.manualDisc : 0, points: ex ? ex.pointsUsed : 0, shipping: ex ? ex.shipping : 0,
+    editing: ex, inboxId: pf ? (pf.inboxId || 0) : 0, customerId: initCust,
+    lines: ex ? ex.lines.map(l => ({ variantId: l.variantId, qty: l.qty, price: l.price, discount: l.discount || 0, warranty: l.warranty })) : (pf && pf.lines ? pf.lines.map(l => Object.assign({}, l)) : []),
+    code: ex ? ex.code : '', promoId: ex ? (ex.promoId || 0) : 0, manualDisc: ex ? ex.manualDisc : 0, points: ex ? ex.pointsUsed : 0, shipping: ex ? ex.shipping : 0,
+    channel: ex ? ex.channel : (pf && pf.channel ? pf.channel : (S.settings.channels[0] || {}).key),
     autoPaid: true, paid: 0
   };
-  const defCh = ex ? ex.channel : (S.settings.channels[0] || {}).key;
+  const defCh = st.channel;
+  const activePromos = (S.promotions || []).filter(p => p.active || (ex && ex.promoId === p.id));
+  const showPromoBox = (S.settings.promoActive && activePromos.length > 0) || (ex && ex.promoId > 0);
   const body = `<div class="grid" style="grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:18px" id="of">
   <div>
     <div class="card" style="box-shadow:none"><h2>${t('Customer')}</h2>
       <div class="fld pick"><label>${t('Find existing customer (name or phone)')}</label><input id="cq" placeholder="${esc(t('Type to search...'))}" autocomplete="off"><div class="pick-list" id="cl" hidden></div></div>
       <div id="cwarn"></div>
-      <div class="row">${fld('Name', `<input name="cName" value="${esc(ex ? ex.cName : '')}">`)}${fld('Phone', `<input name="cPhone" value="${esc(ex ? ex.cPhone : '')}" inputmode="tel">`)}</div>
-      <div class="row">${fld('Address', `<input name="cAddress" value="${esc(ex ? ex.cAddress : '')}">`)}${fld('City', `<input name="cCity" value="${esc(ex ? ex.cCity : '')}">`)}</div>
+      <div class="row">${fld('Name', `<input name="cName" value="${esc(ex ? ex.cName : (pf ? pf.cName || '' : ''))}">`)}${fld('Phone', `<input name="cPhone" value="${esc(ex ? ex.cPhone : (pf ? pf.cPhone || '' : ''))}" inputmode="tel">`)}</div>
+      <div class="row">${fld('Address', `<input name="cAddress" value="${esc(ex ? ex.cAddress : (pf ? pf.cAddress || '' : ''))}">`)}${fld('City', `<input name="cCity" value="${esc(ex ? ex.cCity : (pf ? pf.cCity || '' : ''))}">`)}</div>
     </div>
     <div class="card sp14" style="box-shadow:none"><h2>${t('Items')}</h2>
       <div class="fld pick"><label>${t('Add item (name, SKU or scan barcode)')}</label><input id="iq" placeholder="${esc(t('Type or scan...'))}" autocomplete="off"><div class="pick-list" id="il" hidden></div></div>
@@ -167,19 +214,23 @@ function orderForm(editId) {
   </div>
   <div>
     <div class="card" style="box-shadow:none"><div class="row">${fld('Date', `<input type="date" name="date" value="${esc(ex ? ex.date : today())}">`)}${fld('Channel', `<select name="channel">${chOpts(defCh)}</select>`)}</div>
-      <div class="row">${fld('Channel order ref (optional)', `<input name="channelRef" value="${esc(ex ? ex.channelRef : '')}">`)}${fld('Ship from', `<select name="locId">${locOpts(defLoc)}</select>`)}</div></div>
-    <div class="card sp14" style="box-shadow:none"><div id="sum"></div>
+      <div class="row">${fld('Channel order ref (optional)', `<input name="channelRef" value="${esc(ex ? ex.channelRef : (pf ? pf.channelRef || '' : ''))}">`)}${fld('Ship from', `<select name="locId">${locOpts(defLoc)}</select>`)}</div></div>
+    <div class="card sp14" style="box-shadow:none">
+      ${showPromoBox ? `<div class="promo-box"><div class="lbl" style="color:var(--ok);margin-bottom:4px">🎉 ${esc(S.settings.promoTitle || t('Promotion Active'))}</div>
+        <div class="flex"><select name="promoId" style="flex:1"><option value="0">${t('No promotion applied')}</option>${activePromos.map(p => `<option value="${p.id}" ${st.promoId === p.id ? 'selected' : ''}>${esc(p.name)} (${p.type === 'percent' ? p.value + '%' : money(p.value)})</option>`).join('')}</select>
+        ${S.settings.promoActive ? `<button type="button" class="btn sm pri" id="promo-best">${t('Auto-best')}</button>` : ''}</div></div>` : ''}
+      <div id="sum"></div>
       <div class="row sp8">${fld('Discount code', `<div class="flex"><input name="code" value="${esc(st.code)}" style="text-transform:uppercase"></div>`)}${fld('Extra discount', `<input name="manualDisc" type="number" min="0" step="0.01" value="${st.manualDisc || ''}">`)}</div>
       <div class="row"><div id="ptsbox">${fld('Loyalty points to use', `<input name="points" type="number" min="0" step="1" value="${st.points || ''}">`)}</div>${fld('Delivery charge (customer pays)', `<input name="shipping" type="number" min="0" step="0.01" value="${st.shipping || ''}">`)}</div></div>
     <div class="card sp14" style="box-shadow:none">
-      ${ex ? '' : `<div class="row">${fld('Payment method', `<select name="payMethod">${['cash', 'card', 'bank', 'online', 'cod', 'credit'].map(m => `<option value="${m}">${esc(payLabel(m))}</option>`).join('')}</select>`)}${fld('Paid now', `<input name="paid" type="number" min="0" step="0.01">`)}</div>
+      ${ex ? '' : `<div class="row">${fld('Payment method', `<select name="payMethod">${['cash', 'card', 'bank', 'online', 'cod', 'credit'].map(m => `<option value="${m}" ${pf && pf.payMethod === m ? 'selected' : ''}>${esc(payLabel(m))}</option>`).join('')}</select>`)}${fld('Paid now', `<input name="paid" type="number" min="0" step="0.01">`)}</div>
       <div class="row">${fld('Order status', `<select name="status">${STATUSES.map(s => `<option value="${s}">${esc(stLabel(s))}</option>`).join('')}</select>`)}</div>`}
       ${ex ? `<div class="row">${fld('Payment method', `<select name="payMethod">${['cash', 'card', 'bank', 'online', 'cod', 'credit'].map(m => `<option value="${m}" ${ex.payMethod === m ? 'selected' : ''}>${esc(payLabel(m))}</option>`).join('')}</select>`)}</div>` : ''}
       <div class="row">${fld('Courier / rider (optional)', `<select name="courierId"><option value="">-</option>${S.couriers.filter(c => c.active || (ex && ex.courierId === c.id)).map(c => `<option value="${c.id}" ${ex && ex.courierId === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>`)}${fld('Waybill / tracking no.', `<input name="waybill" value="${esc(ex ? ex.waybill : '')}">`)}</div>
-      ${fld('Notes', `<textarea name="notes" rows="2">${esc(ex ? ex.notes : '')}</textarea>`)}</div>
+      ${fld('Notes', `<textarea name="notes" rows="2">${esc(ex ? ex.notes : (pf ? pf.notes || '' : ''))}</textarea>`)}</div>
   </div></div><div class="err-t" id="oerr"></div>`;
   const m = modal({
-    title: ex ? `${t('Edit order')} ${esc(ex.no)}` : t('New order'), size: 'wide', body,
+    title: ex ? `${t('Edit order')} ${esc(ex.no)}` : (pf ? t('New order from Live Inbox') : t('New order')), size: 'wide', body,
     foot: `<button class="btn" data-c>${t('Cancel')}</button><button class="btn pri" data-s>${t('Save order')}</button>${ex ? '' : `<button class="btn pri" data-sp="invoice">${t('Save & print invoice')}</button><button class="btn pri" data-sp="receipt">${t('Save & print receipt')}</button>`}`
   });
   const q = m.q, F = n => m.q(`[name=${n}]`);
@@ -255,6 +306,8 @@ function orderForm(editId) {
   // --- drawing lines + summary
   function readHeader() {
     st.code = F('code').value.trim(); st.manualDisc = num(F('manualDisc').value); st.shipping = num(F('shipping').value);
+    st.channel = F('channel').value;
+    const fp = F('promoId'); st.promoId = fp ? (+fp.value || 0) : 0;
     const c = cust(); st.points = c ? Math.min(Math.max(0, Math.floor(num(F('points').value))), c.points + (ex && ex.customerId === c.id ? ex.pointsUsed : 0)) : 0;
   }
   function draw() {
@@ -269,9 +322,9 @@ function orderForm(editId) {
     readHeader();
     const T = computeTotals(st), s = S.settings;
     q('#sum').innerHTML = `<div class="sum"><span>${t('Subtotal')}</span><span class="right">${money(T.sub)}</span>
-      ${T.codeDisc ? `<span>${t('Code discount')}</span><span class="right">- ${money(T.codeDisc)}</span>` : ''}${st.manualDisc ? `<span>${t('Extra discount')}</span><span class="right">- ${money(st.manualDisc)}</span>` : ''}${T.pv ? `<span>${t('Points')}</span><span class="right">- ${money(T.pv)}</span>` : ''}
+      ${T.codeDisc ? `<span>${t('Code discount')}</span><span class="right">- ${money(T.codeDisc)}</span>` : ''}${T.promoDisc ? `<span>${t('Promotion')} (${esc(T.promoName)})</span><span class="right">- ${money(T.promoDisc)}</span>` : ''}${st.manualDisc ? `<span>${t('Extra discount')}</span><span class="right">- ${money(st.manualDisc)}</span>` : ''}${T.pv ? `<span>${t('Points')}</span><span class="right">- ${money(T.pv)}</span>` : ''}
       ${s.vatEnabled ? `<span>VAT ${s.vatRate}%${s.vatInclusive ? ' (' + t('included') + ')' : ''}</span><span class="right">${money(T.vat)}</span>` : ''}${st.shipping ? `<span>${t('Delivery charge')}</span><span class="right">${money(st.shipping)}</span>` : ''}
-      <div class="t"><span>${t('TOTAL')}</span><span>${money(T.total)}</span></div></div>${T.codeErr ? `<div class="err-t">${esc(T.codeErr)}</div>` : ''}`;
+      <div class="t"><span>${t('TOTAL')}</span><span>${money(T.total)}</span></div></div>${T.codeErr ? `<div class="err-t">${esc(T.codeErr)}</div>` : ''}${T.promoErr ? `<div class="err-t">${esc(T.promoErr)}</div>` : ''}`;
     if (!ex) syncPaid(T.total);
   }
   function syncPaid(total) {
@@ -279,12 +332,26 @@ function orderForm(editId) {
     if (st.autoPaid) p.value = (pm === 'cod' || pm === 'credit') ? '' : total || '';
   }
   ['code', 'manualDisc', 'points', 'shipping'].forEach(n => F(n).oninput = draw);
+  const fpm = F('promoId'); if (fpm) fpm.onchange = draw;
+  const pbest = q('#promo-best'); if (pbest) pbest.onclick = () => {
+    readHeader();
+    const sub = r2(st.lines.reduce((a, l) => a + l.qty * l.price - (l.discount || 0), 0));
+    let bestId = 0, bestD = 0;
+    (S.promotions || []).forEach(p => {
+      const res = calcPromoForCart(p, st, sub);
+      if (!res.err && res.disc > bestD) { bestD = res.disc; bestId = p.id; }
+    });
+    if (!bestId) { toast(t('No active promotion matches this cart yet'), true); return; }
+    F('promoId').value = bestId; draw(); toast(t('Best promotion applied!'));
+  };
   F('locId').onchange = draw;
   if (!ex) {
     F('paid').oninput = () => { st.autoPaid = false; };
     F('payMethod').onchange = () => { st.autoPaid = true; draw(); };
-    F('channel').onchange = () => { if (F('channel').value === 'shop') { F('status').value = 'delivered'; } };
+    F('channel').onchange = () => { if (F('channel').value === 'shop') { F('status').value = 'delivered'; } draw(); };
     if (S.settings.channels.length && F('channel').value === 'shop') F('status').value = 'delivered';
+  } else {
+    F('channel').onchange = draw;
   }
   F('courierId').onchange = () => { };
   showCustWarn(); draw();
@@ -292,8 +359,8 @@ function orderForm(editId) {
   async function save(printKind, force) {
     const v = fv(m.el); readHeader();
     const body = {
-      id: ex ? ex.id : 0, date: v.date, channel: v.channel, channelRef: v.channelRef, customerId: st.customerId, cName: v.cName, cPhone: v.cPhone, cAddress: v.cAddress, cCity: v.cCity,
-      locId: +v.locId, lines: st.lines.map(l => ({ variantId: l.variantId, qty: l.qty, price: l.price, discount: l.discount, warranty: l.warranty })), code: st.code, manualDisc: st.manualDisc, pointsUsed: st.points, shipping: st.shipping,
+      id: ex ? ex.id : 0, inboxId: st.inboxId || 0, date: v.date, channel: v.channel, channelRef: v.channelRef, customerId: st.customerId, cName: v.cName, cPhone: v.cPhone, cAddress: v.cAddress, cCity: v.cCity,
+      locId: +v.locId, lines: st.lines.map(l => ({ variantId: l.variantId, qty: l.qty, price: l.price, discount: l.discount, warranty: l.warranty })), code: st.code, promoId: st.promoId || 0, manualDisc: st.manualDisc, pointsUsed: st.points, shipping: st.shipping,
       payMethod: v.payMethod, paid: ex ? 0 : num(v.paid), status: ex ? '' : v.status, courierId: +v.courierId || 0, waybill: v.waybill, courierFee: 0, notes: v.notes, force: !!force
     };
     if (!body.courierId) { body.waybill = ''; }
@@ -315,20 +382,26 @@ function orderForm(editId) {
 function openOrder(id) {
   const o = OX[id]; if (!o) return;
   const adm = isAdmin();
-  const st = o.cancelled ? 'cancelled' : o.status, k = KX[o.courierId], bal = orderBal(o);
+  const st = o.cancelled ? 'cancelled' : o.status, k = KX[o.courierId], bal = orderBal(o), dig = isDigitalOrder(o), dItems = digitalItemsOf(o);
   const editable = !o.cancelled && o.status !== 'returned' && (adm || STATUSES.indexOf(o.status) <= 1);
   const nextIdx = STATUSES.indexOf(o.status) + 1;
   const next = !o.cancelled && o.status !== 'returned' && nextIdx > 0 && nextIdx < STATUSES.length ? STATUSES[nextIdx] : null;
   const lines = o.lines.map(l => `<tr><td>${esc(l.name)}${l.attrs ? ' - ' + esc(l.attrs) : ''}<div class="muted small">${esc(l.sku)}${l.warranty ? ' · ' + t('Warranty') + ': ' + l.warranty + ' ' + t('months') + ' (' + t('until') + ' ' + warrantyUntil(o.date, l.warranty) + ')' : ''}</div></td><td class="num">${l.qty}</td><td class="num">${money(l.price)}</td><td class="num">${money(l.qty * l.price - l.discount)}</td></tr>`).join('');
+  const digPanel = dItems.length ? `<div class="digital-box">
+    <h2 style="font-size:14px;color:var(--info);margin-bottom:8px">⚡ ${t('Digital Product Delivery (WhatsApp)')}</h2>
+    ${dItems.map((x, idx) => `<div style="margin-bottom:8px"><b>${esc(x.l.name)}</b>${x.link ? `<div class="flex" style="gap:6px;margin-top:4px"><input value="${esc(x.link)}" readonly style="font-size:12px;padding:4px 8px"><button class="btn sm" data-dcp="${idx}">${t('Copy')}</button><a class="btn sm" target="_blank" rel="noopener" href="${esc(x.link)}">↗</a></div>` : `<div class="muted small">${t('No download link set on this product yet')}</div>`}${x.note ? `<div class="muted small sp8">${esc(x.note)}</div>` : ''}</div>`).join('')}
+    <div class="flex wrap sp8">${!o.cancelled && o.status !== 'delivered' && o.status !== 'returned' ? `<button class="btn pri" id="a-wad">💬 ${t('Deliver on WhatsApp & Complete')}</button>` : `<button class="btn pri" id="a-wal">💬 ${t('Send Digital Links on WhatsApp')}</button>`}</div>
+  </div>` : '';
   const body = `<div class="grid" style="grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:18px">
   <div>
-    <div class="flex wrap"><h2 style="font-size:20px">${esc(o.no)}</h2>${stBadge(st)}<span class="muted">${esc(o.date)} · ${esc(chName(o.channel))}${o.channelRef ? ' · ' + esc(o.channelRef) : ''}</span></div>
+    <div class="flex wrap"><h2 style="font-size:20px">${esc(o.no)}</h2>${dig ? `<span class="badge b-new">⚡ ${t('Digital')}</span>` : ''}${stBadge(st)}<span class="muted">${esc(o.date)} · ${esc(chName(o.channel))}${o.channelRef ? ' · ' + esc(o.channelRef) : ''}</span></div>
     ${o.cancelled ? `<div class="err-t">${t('Cancelled')}: ${esc(o.cancelReason)}</div>` : ''}
+    ${digPanel}
     <div class="card sp14" style="box-shadow:none"><div class="lbl">${t('Customer')}</div><div class="b"><b>${esc(o.cName)}</b> ${CX[o.customerId] && CX[o.customerId].blacklisted ? '<span class="badge b-bad">BLACKLISTED</span>' : ''}</div><div>${esc(o.cAddress)} ${esc(o.cCity)}</div><div>${esc(o.cPhone)}</div>
       ${k ? `<div class="sp8 lbl">${t('Courier')}</div><div>${esc(k.name)} ${o.waybill ? '· <b>' + esc(o.waybill) + '</b>' : ''}</div>` : ''}${o.notes ? `<div class="sp8 lbl">${t('Notes')}</div><div>${esc(o.notes)}</div>` : ''}</div>
     <div class="tw sp14"><table><thead><tr><th>${t('Item')}</th><th class="num">${t('Qty')}</th><th class="num">${t('Price')}</th><th class="num">${t('Amount')}</th></tr></thead><tbody>${lines}</tbody></table></div>
     <div class="card sp14" style="box-shadow:none"><div class="sum"><span>${t('Subtotal')}</span><span class="right">${money(o.subtotal)}</span>
-      ${dispDisc(o) ? `<span>${t('Discounts')}${o.code ? ' (' + esc(o.code) + ')' : ''}</span><span class="right">- ${money(dispDisc(o))}</span>` : ''}
+      ${dispDisc(o) ? `<span>${t('Discounts')}${o.code ? ' (' + esc(o.code) + ')' : ''}${o.promoName ? ' · ' + esc(o.promoName) : ''}</span><span class="right">- ${money(dispDisc(o))}</span>` : ''}
       ${S.settings.vatEnabled ? `<span>VAT</span><span class="right">${money(o.vat)}</span>` : ''}${o.shipping ? `<span>${t('Delivery charge')}</span><span class="right">${money(o.shipping)}</span>` : ''}
       <div class="t"><span>${t('TOTAL')}</span><span>${money(o.total)}</span></div>
       ${o.returnedValue ? `<span>${t('Returned goods value')}</span><span class="right">- ${money(o.returnedValue)}</span>` : ''}
@@ -339,16 +412,17 @@ function openOrder(id) {
   </div>
   <div>
     <div class="card" style="box-shadow:none"><h2>${t('Actions')}</h2><div class="flex wrap" id="acts">
-      ${next ? `<button class="btn pri" data-go="${next}">${t('Mark as')} ${esc(stLabel(next))}</button>` : ''}
-      ${!o.cancelled && o.status !== 'returned' ? `<button class="btn" id="a-cour">${t('Courier / waybill')}</button>` : ''}
+      ${next && !dig ? `<button class="btn pri" data-go="${next}">${t('Mark as')} ${esc(stLabel(next))}</button>` : ''}
+      ${dig && !o.cancelled && o.status !== 'delivered' && o.status !== 'returned' ? `<button class="btn" data-go="delivered">${t('Mark delivered')}</button>` : ''}
+      ${!dig && !o.cancelled && o.status !== 'returned' ? `<button class="btn" id="a-cour">${t('Courier / waybill')}</button>` : ''}
       ${!o.cancelled && bal > 0.005 && o.codStatus !== 'remitted' ? `<button class="btn" id="a-pay">${t('Record payment')}</button>` : ''}
       ${editable ? `<button class="btn" id="a-edit">${t('Edit')}</button>` : ''}
       ${!o.cancelled && ['shipped', 'delivered', 'returned'].includes(o.status) ? `<button class="btn" id="a-ret">${t('Return / refund')}</button>` : ''}
       ${!o.cancelled && ['new', 'confirmed', 'packed', 'shipped'].includes(o.status) ? `<button class="btn bad" id="a-can">${t('Cancel order')}</button>` : ''}
       ${o.cancelled && adm ? `<button class="btn" id="a-reopen">${t('Reopen')}</button>` : ''}
       ${adm ? `<button class="btn bad" id="a-del">${t('Delete')}</button>` : ''}</div></div>
-    <div class="card sp14" style="box-shadow:none"><h2>${t('Print')}</h2><div class="flex wrap"><button class="btn sm" data-p="invoice">${t('Invoice (A4)')}</button><button class="btn sm" data-p="receipt">${t('Receipt')}</button><button class="btn sm" data-p="slip">${t('Packing slip')}</button><button class="btn sm" data-p="label">${t('Courier label')}</button></div>
-      <h2 class="sp14">WhatsApp</h2><div class="flex wrap"><button class="btn sm" data-wa="confirm">${t('Order confirmation')}</button><button class="btn sm" data-wa="shipped">${t('Shipped / tracking')}</button></div></div>
+    <div class="card sp14" style="box-shadow:none"><h2>${t('Print')}</h2><div class="flex wrap"><button class="btn sm" data-p="invoice">${t('Invoice (A4)')}</button><button class="btn sm" data-p="receipt">${t('Receipt')}</button>${!dig ? `<button class="btn sm" data-p="slip">${t('Packing slip')}</button><button class="btn sm" data-p="label">${t('Courier label')}</button>` : ''}</div>
+      <h2 class="sp14">WhatsApp</h2><div class="flex wrap">${dItems.length ? `<button class="btn sm pri" id="a-wal2">💬 ${t('Send digital link')}</button>` : ''}<button class="btn sm" data-wa="confirm">${t('Order confirmation')}</button>${!dig ? `<button class="btn sm" data-wa="shipped">${t('Shipped / tracking')}</button>` : ''}</div></div>
     <div class="card sp14" style="box-shadow:none"><h2>${t('History')}</h2><div class="tl">${o.history.slice().reverse().map(h => `<div><b>${esc(stLabel(h.status))}</b> <span class="muted small">${esc(h.at)} · ${esc(h.by)}</span>${h.note ? `<div class="small">${esc(h.note)}</div>` : ''}</div>`).join('')}</div>
       ${o.payments.length ? `<h2 class="sp14">${t('Payments')}</h2>${o.payments.map(p => `<div class="small"><b>${money(p.amount)}</b> ${esc(payLabel(p.method))} <span class="muted">${esc(p.date)} ${esc(p.note)}</span></div>`).join('')}` : ''}</div>
   </div></div>`;
@@ -356,6 +430,15 @@ function openOrder(id) {
   const done = async () => { m.close(); await reload(); };
   $$('[data-p]', m.el).forEach(b => b.onclick = () => printDoc(b.dataset.p, o));
   $$('[data-wa]', m.el).forEach(b => b.onclick = () => sendWA(o, b.dataset.wa));
+  $$('[data-dcp]', m.el).forEach(b => b.onclick = async () => { const x = dItems[+b.dataset.dcp]; if (x && x.link) { try { await navigator.clipboard.writeText(x.link); toast(t('Link copied')); } catch (e) {} } });
+  const awad = m.q('#a-wad');
+  if (awad) awad.onclick = async () => {
+    sendDigitalWA(o);
+    const r = await act(() => api('POST', '/api/orders/status', { id, status: 'delivered', note: 'Digital link delivered via WhatsApp' }), 'Delivered via WhatsApp');
+    if (r) { await done(); openOrder(id); }
+  };
+  const awal = m.q('#a-wal'); if (awal) awal.onclick = () => sendDigitalWA(o);
+  const awal2 = m.q('#a-wal2'); if (awal2) awal2.onclick = () => sendDigitalWA(o);
   const go = m.q('[data-go]');
   if (go) go.onclick = () => {
     const to = go.dataset.go;

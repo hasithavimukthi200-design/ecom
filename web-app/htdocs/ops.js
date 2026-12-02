@@ -129,13 +129,42 @@ function returnDlg(orderId) {
   };
 }
 
-// ====== Marketing: ad spend + discount codes ======
+// ====== Marketing: promotions + ad spend + discount codes ======
 PAGES.marketing = {
   title: 'Marketing',
   render() {
-    const u = UI.marketing || (UI.marketing = { tab: 'ads', from: monthStart(), to: today() });
-    const tabs = [['ads', 'Ad spend'], ['codes', 'Discount codes']];
-    return `<div class="chips" style="margin-bottom:14px">${tabs.map(([k, l]) => `<button class="chip ${u.tab === k ? 'on' : ''}" data-tab="${k}">${t(l)}</button>`).join('')}</div>${u.tab === 'ads' ? this.ads(u) : this.codes()}`;
+    const u = UI.marketing || (UI.marketing = { tab: 'promos', from: monthStart(), to: today() });
+    const tabs = [['promos', 'Promotions'], ['codes', 'Discount codes'], ['ads', 'Ad spend']];
+    if (!tabs.find(x => x[0] === u.tab)) u.tab = 'promos';
+    return `<div class="chips" style="margin-bottom:14px">${tabs.map(([k, l]) => `<button class="chip ${u.tab === k ? 'on' : ''}" data-tab="${k}">${t(l)}</button>`).join('')}</div>${u.tab === 'promos' ? this.promos() : u.tab === 'ads' ? this.ads(u) : this.codes()}`;
+  },
+  promos() {
+    const active = !!S.settings.promoActive, title = S.settings.promoTitle || '';
+    const ps = S.promotions || [];
+    const usedStats = {};
+    S.orders.filter(o => !o.cancelled && o.promoId).forEach(o => {
+      const x = usedStats[o.promoId] || (usedStats[o.promoId] = { n: 0, v: 0 });
+      x.n++; x.v += (o.promoDisc || 0);
+    });
+    return `<div class="promo-hero ${active ? 'on' : ''}">
+      <div class="flex wrap">
+        <div style="flex:1;min-width:240px">
+          <div class="flex"><h2 style="margin:0">${active ? `🎉 ${t('Promotion Mode ACTIVE')}` : `🏷 ${t('Promotion Mode OFF')}`}</h2>${active ? `<span class="badge b-ok">${t('Active')}</span>` : `<span class="badge">${t('Off')}</span>`}</div>
+          <p class="hint" style="margin:6px 0 10px">${active ? t('You can now add Promotion Discounts below and apply them on Orders & POS.') : t('Click "Activate Promotion" to unlock adding and applying campaign discounts on Orders & POS.')}</p>
+          <div class="row" style="max-width:420px">${fld('Campaign title (optional)', `<input id="p-title" placeholder="${esc(t('e.g. Christmas Mega Sale / Avurudu Offer'))}" value="${esc(title)}">`)}</div>
+        </div>
+        <div class="flex wrap">
+          <button class="btn ${active ? 'bad' : 'pri'}" style="padding:11px 18px;font-size:15px" id="p-toggle">${active ? `⏹ ${t('Deactivate Promotion')}` : `🚀 ${t('Activate Promotion')}`}</button>
+        </div>
+      </div>
+    </div>
+    ${pageBar(`<button class="btn ${active ? 'pri' : ''}" id="p-new" ${active ? '' : 'disabled'}>+ ${t('Add Promotion Discount')}</button>${active ? '' : `<span class="muted small">🔒 ${t('Activate Promotion first to add promotion discounts')}</span>`}`)}
+    <div class="tw">${ps.length ? `<table><thead><tr><th>${t('Promotion name')}</th><th>${t('Discount')}</th><th>${t('Conditions')}</th><th>${t('Dates')}</th><th class="num">${t('Orders')}</th><th class="num">${t('Discounted')}</th><th>${t('Status')}</th></tr></thead><tbody>
+      ${ps.map(p => {
+        const st = usedStats[p.id] || { n: 0, v: 0 };
+        const conds = [p.minTotal ? `${t('Min')} ${money(p.minTotal)}` : '', p.channel ? chName(p.channel) : '', p.category ? `${t('Category')}: ${p.category}` : ''].filter(Boolean).join(' · ') || t('All orders');
+        return `<tr class="click" data-pr="${p.id}"><td><b>${esc(p.name)}</b></td><td><b>${p.type === 'percent' ? p.value + '%' : money(p.value)}</b></td><td class="small">${esc(conds)}</td><td class="small muted">${p.startDate || p.endDate ? `${esc(p.startDate || '...')} → ${esc(p.endDate || '...')}` : t('Always')}</td><td class="num">${st.n}</td><td class="num">${money(st.v)}</td><td>${p.active && active ? `<span class="badge b-ok">${t('Active')}</span>` : p.active ? `<span class="badge b-warn">${t('Campaign OFF')}</span>` : `<span class="badge">${t('Off')}</span>`}</td></tr>`;
+      }).join('')}</tbody></table>` : empty(active ? 'No promotion discounts yet. Click "+ Add Promotion Discount" to create your first deal!' : 'Activate Promotion above to start adding promotion discounts.')}</div>`;
   },
   ads(u) {
     const list = S.ads.filter(a => a.date >= u.from && a.date <= u.to).sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
@@ -155,8 +184,38 @@ PAGES.marketing = {
     $$('[data-ad]', el).forEach(r => r.onclick = () => adDlg(+r.dataset.ad));
     const dn = $('#d-new'); if (dn) dn.onclick = () => codeDlg();
     $$('[data-dc]', el).forEach(r => r.onclick = () => codeDlg(+r.dataset.dc));
+    const pt = $('#p-toggle'); if (pt) pt.onclick = async () => {
+      const next = !S.settings.promoActive;
+      const r = await act(() => api('POST', '/api/promotions/toggle', { active: next, title: ($('#p-title') || {}).value || '' }), next ? 'Promotion activated! You can now add discounts.' : 'Promotion turned off');
+      if (r) reload();
+    };
+    const pti = $('#p-title'); if (pti && S.settings.promoActive) pti.onchange = () => api('POST', '/api/promotions/toggle', { active: true, title: pti.value }).then(() => reload()).catch(() => {});
+    const pn = $('#p-new'); if (pn) pn.onclick = () => promoDlg();
+    $$('[data-pr]', el).forEach(r => r.onclick = () => {
+      if (!S.settings.promoActive) { toast(t('Activate Promotion first to add or edit promotion discounts'), true); return; }
+      promoDlg(+r.dataset.pr);
+    });
   }
 };
+function promoDlg(id) {
+  const p = id ? (S.promotions || []).find(x => x.id === id) : { id: 0, name: '', type: 'percent', value: 10, minTotal: 0, channel: '', category: '', startDate: '', endDate: '', active: true };
+  const cats = [...new Set(S.products.map(x => x.category).filter(Boolean))].sort();
+  const m = modal({
+    title: id ? esc(p.name) : t('Add Promotion Discount'),
+    body: `<div class="row">${fld('Promotion name', `<input name="name" placeholder="${esc(t('e.g. 15% Christmas Sale'))}" value="${esc(p.name)}">`)}</div>
+    <div class="row">${fld('Discount type', `<select name="type"><option value="percent" ${p.type === 'percent' ? 'selected' : ''}>% ${t('percentage')}</option><option value="fixed" ${p.type === 'fixed' ? 'selected' : ''}>${esc(S.settings.currency)} ${t('fixed amount')}</option></select>`)}${fld('Value', `<input name="value" type="number" min="0" step="0.01" value="${p.value}">`)}${fld('Minimum order', `<input name="minTotal" type="number" min="0" step="0.01" value="${p.minTotal || ''}">`)}</div>
+    <div class="row">${fld('Channel (optional)', `<select name="channel"><option value="">${t('All channels')}</option>${chOpts(p.channel)}</select>`)}${fld('Category (optional)', `<select name="category"><option value="">${t('All categories')}</option>${cats.map(c => `<option value="${esc(c)}" ${p.category === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>`)}</div>
+    <div class="row">${fld('Start date (optional)', `<input type="date" name="startDate" value="${esc(p.startDate)}">`)}${fld('End date (optional)', `<input type="date" name="endDate" value="${esc(p.endDate)}">`)}</div>
+    <label class="chk"><input type="checkbox" name="active" ${p.active ? 'checked' : ''}> ${t('Active')}</label><div class="err-t" id="e"></div>`,
+    foot: `${id ? `<button class="btn bad" data-del style="margin-right:auto">${t('Delete')}</button>` : ''}<button class="btn" data-c>${t('Cancel')}</button><button class="btn pri" data-ok>${t('Save')}</button>`
+  });
+  m.q('[data-c]').onclick = m.close;
+  m.q('[data-ok]').onclick = async () => {
+    const v = fv(m.el); v.id = p.id; v.value = num(v.value); v.minTotal = num(v.minTotal);
+    try { await api('POST', '/api/promotions', v); m.close(); await reload(); toast(t('Promotion discount saved')); } catch (e) { m.q('#e').textContent = e.message; }
+  };
+  const d = m.q('[data-del]'); if (d) d.onclick = async () => { if (await confirmBox(t('Delete this promotion discount?'))) { await api('POST', '/api/promotions/delete', { id: p.id }); m.close(); await reload(); } };
+}
 function adDlg(id) {
   const a = id ? S.ads.find(x => x.id === id) : { id: 0, date: today(), channel: S.settings.channels[0].key, campaign: '', amount: 0, note: '' };
   const m = modal({ title: id ? t('Ad spend') : t('Add ad spend'), body: `<div class="row">${fld('Date', `<input type="date" name="date" value="${a.date}">`)}${fld('Channel', `<select name="channel">${chOpts(a.channel)}</select>`)}</div><div class="row">${fld('Campaign', `<input name="campaign" value="${esc(a.campaign)}">`)}${fld('Amount spent', `<input name="amount" type="number" min="0" step="0.01" value="${a.amount || ''}">`)}</div>${fld('Note', `<input name="note" value="${esc(a.note)}">`)}<div class="err-t" id="e"></div>`, foot: `${id ? `<button class="btn bad" data-del style="margin-right:auto">${t('Delete')}</button>` : ''}<button class="btn" data-c>${t('Cancel')}</button><button class="btn pri" data-ok>${t('Save')}</button>` });

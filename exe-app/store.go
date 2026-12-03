@@ -379,15 +379,17 @@ type Purchase struct {
 }
 
 type User struct {
-	ID      int    `json:"id"`
-	Name    string `json:"name"`
-	Login   string `json:"login"`
-	Role    string `json:"role"` // admin / sales
-	Salt    string `json:"salt"`
-	Hash    string `json:"hash"`
-	Active  bool   `json:"active"`
-	Lang    string `json:"lang"`
-	Created string `json:"created"`
+	ID          int             `json:"id"`
+	Name        string          `json:"name"`
+	Login       string          `json:"login"`
+	Role        string          `json:"role"` // admin / sales / warehouse / accounts
+	CustomPerms bool            `json:"customPerms,omitempty"`
+	Perms       map[string]bool `json:"perms,omitempty"`
+	Salt        string          `json:"salt"`
+	Hash        string          `json:"hash"`
+	Active      bool            `json:"active"`
+	Lang        string          `json:"lang"`
+	Created     string          `json:"created"`
 }
 
 type Data struct {

@@ -441,7 +441,7 @@ function openOrder(id) {
       ${o.returnedValue ? `<span>${t('Returned goods value')}</span><span class="right">- ${money(o.returnedValue)}</span>` : ''}
       <span>${t('Paid')} (${esc(payLabel(o.payMethod))})</span><span class="right">${money(o.paid)}</span>
       ${bal > 0.005 && !o.cancelled ? `<span><b>${t('Balance due')}</b></span><span class="right"><b>${money(bal)}</b></span>` : ''}
-      ${adm && !o.cancelled ? `<span class="muted small">${t('Cost of goods')} / ${t('Commission')}</span><span class="right muted small">${money(o.lines.reduce((a, l) => a + l.qty * l.cost, 0))} / ${money(o.commission)}</span>` : ''}</div>
+      ${seeCost() && !o.cancelled ? `<span class="muted small">${t('Cost of goods')} / ${t('Commission')}</span><span class="right muted small">${money(o.lines.reduce((a, l) => a + l.qty * l.cost, 0))} / ${money(o.commission)}</span>` : ''}</div>
       ${o.codStatus === 'pending' ? `<div class="hint sp8">COD: ${money(o.codAmount)} ${t('to collect')}${o.status === 'delivered' ? ' - ' + t('waiting for settlement from courier') : ''}</div>` : o.codStatus === 'remitted' ? `<div class="hint sp8">COD ${t('settled')}</div>` : ''}</div>
   </div>
   <div>
@@ -454,7 +454,7 @@ function openOrder(id) {
       ${!o.cancelled && ['shipped', 'delivered', 'returned'].includes(o.status) ? `<button class="btn" id="a-ret">${t('Return / refund')}</button>` : ''}
       ${!o.cancelled && ['new', 'confirmed', 'packed', 'shipped'].includes(o.status) ? `<button class="btn bad" id="a-can">${t('Cancel order')}</button>` : ''}
       ${o.cancelled && adm ? `<button class="btn" id="a-reopen">${t('Reopen')}</button>` : ''}
-      ${adm ? `<button class="btn bad" id="a-del">${t('Delete')}</button>` : ''}</div></div>
+      ${can('delete') ? `<button class="btn bad" id="a-del">${t('Delete')}</button>` : ''}</div></div>
     <div class="card sp14" style="box-shadow:none"><h2>${t('Print')}</h2><div class="flex wrap"><button class="btn sm" data-p="invoice">${t('Invoice (A4)')}</button><button class="btn sm" data-p="receipt">${t('Receipt')}</button>${!dig ? `<button class="btn sm" data-p="slip">${t('Packing slip')}</button><button class="btn sm" data-p="label">${t('Courier label')}</button>` : ''}</div>
       <h2 class="sp14">WhatsApp</h2><div class="flex wrap">${dItems.length ? `<button class="btn sm pri" id="a-wal2">💬 ${t('Send digital link')}</button>` : `<button class="btn sm pri" data-wa="auto">💬 ${t('Send status update')} (${esc(stLabel(st))})</button>`}<button class="btn sm" data-wa="confirm">${t('Confirmed')}</button>${!dig ? `<button class="btn sm" data-wa="packed">${t('Packed')}</button><button class="btn sm" data-wa="shipped">${t('Shipped / tracking')}</button>` : ''}<button class="btn sm" data-wa="delivered">${t('Delivered')}</button></div></div>
     <div class="card sp14" style="box-shadow:none"><h2>${t('History')}</h2><div class="tl">${o.history.slice().reverse().map(h => `<div><b>${esc(stLabel(h.status))}</b> <span class="muted small">${esc(h.at)} · ${esc(h.by)}</span>${h.note ? `<div class="small">${esc(h.note)}</div>` : ''}</div>`).join('')}</div>

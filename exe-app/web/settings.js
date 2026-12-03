@@ -4,8 +4,9 @@ PAGES.settings = {
   title: 'Settings',
   render() {
     const u = UI.settings || (UI.settings = { tab: 'business' });
-    const tabs = [['business', 'Business & tax'], ['printing', 'Printing'], ['channels', 'Channels & commission'], ['loyalty', 'Loyalty & messages'], ['accounting', 'Accounting'], ['users', 'Users'], ['audit', 'Audit log'], ['data', 'Data & backup']];
-    return `<div class="chips" style="margin-bottom:14px">${tabs.map(([k, l]) => `<button class="chip ${u.tab === k ? 'on' : ''}" data-tab="${k}">${t(l)}</button>`).join('')}</div><div class="card" style="max-width:900px">${this['tab_' + u.tab]()}</div>`;
+    const tabs = [['business', 'Business & tax'], ['printing', 'Printing'], ['channels', 'Channels & commission'], ['loyalty', 'Loyalty & messages'], ['accounting', 'Accounting']].concat(isAdmin() ? [['users', 'Users & Permissions'], ['audit', 'Audit log'], ['data', 'Data & backup']] : []);
+    if (!tabs.find(x => x[0] === u.tab)) u.tab = 'business';
+    return `<div class="chips" style="margin-bottom:14px">${tabs.map(([k, l]) => `<button class="chip ${u.tab === k ? 'on' : ''}" data-tab="${k}">${t(l)}</button>`).join('')}</div><div class="card" style="max-width:960px">${this['tab_' + u.tab]()}</div>`;
   },
   tab_business() {
     const s = S.settings;
@@ -63,9 +64,11 @@ PAGES.settings = {
     return `<div class="hint">${t('Who did what - the latest 300 actions.')}</div><div class="tw" style="max-height:60vh"><table><thead><tr><th>${t('Time')}</th><th>${t('User')}</th><th>${t('Action')}</th></tr></thead><tbody>${rows.map(a => `<tr><td>${esc(a.at)}</td><td>${esc(a.user)}</td><td>${esc(a.action)}</td></tr>`).join('') || `<tr><td colspan="3" class="muted">${t('Nothing yet.')}</td></tr>`}</tbody></table></div>`;
   },
   tab_users() {
-    return `<div class="bar"><button class="btn pri" id="u-new">+ ${t('New user')}</button></div><table><thead><tr><th>${t('Name')}</th><th>${t('Username')}</th><th>${t('Role')}</th><th>${t('Status')}</th></tr></thead><tbody>${S.users.map(x => `<tr class="click" data-u="${x.id}"><td><b>${esc(x.name)}</b></td><td>${esc(x.login)}</td><td>${esc(roleLabel(x.role))}</td><td>${x.active ? `<span class="badge b-ok">${t('Active')}</span>` : `<span class="badge">${t('Off')}</span>`}</td></tr>`).join('')}</tbody></table>
+    const permTags = u => u.role === 'admin' ? `<span class="badge b-ok">${t('Full access')}</span>` : PERM_DEFS.filter(([k]) => u.perms && u.perms[k]).map(([k]) => `<span class="tag">${esc(k)}</span>`).join(' ') || `<span class="muted small">-</span>`;
+    return `<div class="bar"><button class="btn pri" id="u-new">+ ${t('New user')}</button><span class="muted small">${t('Click any user to manage roles and individual permissions')}</span></div>
+    <div class="tw"><table><thead><tr><th>${t('Name')}</th><th>${t('Username')}</th><th>${t('Role')}</th><th>${t('Permissions')}</th><th>${t('Status')}</th></tr></thead><tbody>${S.users.map(x => `<tr class="click" data-u="${x.id}"><td><b>${esc(x.name)}</b></td><td>${esc(x.login)}</td><td>${esc(roleLabel(x.role))}${x.customPerms ? ` <span class="badge b-warn">${t('Custom')}</span>` : ''}</td><td>${permTags(x)}</td><td>${x.active ? `<span class="badge b-ok">${t('Active')}</span>` : `<span class="badge">${t('Off')}</span>`}</td></tr>`).join('')}</tbody></table></div>
     <h2 class="sp14">${t('My password')}</h2><div class="row">${fld('Current password', '<input type="password" id="pw0" autocomplete="current-password">')}${fld('New password', '<input type="password" id="pw1" autocomplete="new-password">')}</div><button class="btn" id="pw-save">${t('Change password')}</button>
-    <div class="hint sp14">${t('Sales staff: orders, customers, stock view - no costs or profit. Warehouse / Purchasing: stock, suppliers, purchase orders, GRN. Accountant: payments, expenses, accounts, reports. Owner: everything.')}</div>`;
+    <div class="hint sp14">${t('Use Role presets or customize individual permissions (Orders, Social, Stock, Purchasing, Accounts/Reports, Cost/Profit, Delete, Settings) per staff member.')}</div>`;
   },
   tab_data() {
     const a = S.app;
@@ -126,10 +129,44 @@ PAGES.settings = {
 };
 
 function userDlg(id) {
-  const x = id ? S.users.find(u => u.id === id) : { id: 0, name: '', login: '', role: 'sales', active: true };
-  const m = modal({ title: id ? esc(x.name) : t('New user'), body: `<div class="row">${fld('Name', `<input name="name" value="${esc(x.name)}">`)}${fld('Username', `<input name="login" value="${esc(x.login)}" autocomplete="off">`)}</div><div class="row">${fld('Role', `<select name="role">${['sales', 'warehouse', 'accounts', 'admin'].map(r => `<option value="${r}" ${x.role === r ? 'selected' : ''}>${esc(roleLabel(r))}</option>`).join('')}</select>`)}${fld(id ? 'New password (leave empty to keep)' : 'Password', '<input name="password" type="password" autocomplete="new-password">')}</div><label class="chk"><input type="checkbox" name="active" ${x.active ? 'checked' : ''}> ${t('Active')}</label><div class="err-t" id="e"></div>`, foot: `<button class="btn" data-c>${t('Cancel')}</button><button class="btn pri" data-ok>${t('Save')}</button>` });
+  const x = id ? S.users.find(u => u.id === id) : { id: 0, name: '', login: '', role: 'sales', active: true, customPerms: false, perms: Object.assign({}, ROLE_PERMS.sales) };
+  const perms = Object.assign({}, ROLE_PERMS[x.role] || ROLE_PERMS.sales, x.perms || {});
+  const m = modal({
+    title: id ? esc(x.name) : t('New user'), size: 'mid',
+    body: `<div class="row">${fld('Name', `<input name="name" value="${esc(x.name)}">`)}${fld('Username', `<input name="login" value="${esc(x.login)}" autocomplete="off">`)}</div>
+    <div class="row">${fld('Role', `<select name="role">${['sales', 'warehouse', 'accounts', 'admin'].map(r => `<option value="${r}" ${x.role === r ? 'selected' : ''}>${esc(roleLabel(r))}</option>`).join('')}</select>`)}${fld(id ? 'New password (leave empty to keep)' : 'Password', '<input name="password" type="password" autocomplete="new-password">')}</div>
+    <label class="chk"><input type="checkbox" name="active" ${x.active ? 'checked' : ''}> ${t('Active')}</label>
+    <div class="card sp14" style="box-shadow:none;padding:12px">
+      <div class="flex"><h2 style="margin:0;font-size:14px">🔐 ${t('Permissions')}</h2><button type="button" class="link" id="p-reset" style="margin-left:auto">${t('Reset to role defaults')}</button></div>
+      <div id="p-note" class="hint" style="margin:4px 0 8px"></div>
+      <div class="row" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:6px">${PERM_DEFS.map(([k, l]) => `<label class="chk" style="margin:2px 0"><input type="checkbox" data-perm="${k}" ${perms[k] ? 'checked' : ''}> <span>${esc(t(l))}</span></label>`).join('')}</div>
+    </div><div class="err-t" id="e"></div>`,
+    foot: `<button class="btn" data-c>${t('Cancel')}</button><button class="btn pri" data-ok>${t('Save')}</button>`
+  });
   m.q('[data-c]').onclick = m.close;
-  m.q('[data-ok]').onclick = async () => { const v = fv(m.el); v.id = x.id; try { await api('POST', '/api/users', v); m.close(); await reload(); toast(t('Saved')); } catch (e) { m.q('#e').textContent = e.message; } };
+  const rSel = m.q('[name=role]');
+  const applyPreset = (r) => {
+    const def = ROLE_PERMS[r] || ROLE_PERMS.sales;
+    $$('[data-perm]', m.el).forEach(cb => { cb.checked = !!def[cb.dataset.perm]; cb.disabled = (r === 'admin'); });
+    m.q('#p-note').textContent = r === 'admin' ? t('Owner / Admin always has full access to all modules, users, and backups.') : t('Toggle individual permissions below to customize access for this user.');
+  };
+  const syncState = () => {
+    const r = rSel.value;
+    $$('[data-perm]', m.el).forEach(cb => { cb.disabled = (r === 'admin'); if (r === 'admin') cb.checked = true; });
+    m.q('#p-note').textContent = r === 'admin' ? t('Owner / Admin always has full access to all modules, users, and backups.') : t('Toggle individual permissions below to customize access for this user.');
+  };
+  rSel.onchange = () => applyPreset(rSel.value);
+  m.q('#p-reset').onclick = () => applyPreset(rSel.value);
+  syncState();
+  m.q('[data-ok]').onclick = async () => {
+    const v = fv(m.el);
+    const outPerms = {};
+    $$('[data-perm]', m.el).forEach(cb => { outPerms[cb.dataset.perm] = cb.checked; });
+    const def = ROLE_PERMS[v.role] || ROLE_PERMS.sales;
+    const isCustom = v.role !== 'admin' && PERM_DEFS.some(([k]) => !!outPerms[k] !== !!def[k]);
+    try { await api('POST', '/api/users', Object.assign(v, { id: x.id, customPerms: isCustom, perms: outPerms })); m.close(); await reload(); toast(t('Saved')); }
+    catch (e) { m.q('#e').textContent = e.message; }
+  };
 }
 function folderDlg() {
   const m = modal({ title: t('Change data folder'), body: `<p class="hint">${t('Type the full folder path, e.g. C:\\Users\\You\\OneDrive\\LumiereEcom. Your current data will be copied there.')}</p>${fld('Folder path', `<input name="p" value="${esc(S.app.dataDir)}">`)}<div class="err-t" id="e"></div>`, foot: `<button class="btn" data-c>${t('Cancel')}</button><button class="btn pri" data-ok>${t('Change')}</button>` });

@@ -102,7 +102,7 @@ func (a *App) h(role string, mutate bool, fn handler) http.HandlerFunc {
 			writeJSON(w, 401, map[string]string{"error": "Please sign in"})
 			return
 		}
-		if !canDo(u.Role, role) {
+		if !userCan(u, role) {
 			writeJSON(w, 403, map[string]string{"error": "You do not have permission to do this"})
 			return
 		}
@@ -190,11 +190,11 @@ func (a *App) state(u *User) map[string]any {
 	d := &s.D
 	role := u.Role
 	adm := role == "admin"
-	seeCost := role != "sales"
-	money := canDo(role, "money")
-	buy := role != "sales"
+	seeCost := userCan(u, "cost")
+	money := userCan(u, "money")
+	buy := userCan(u, "buy")
 	m := map[string]any{
-		"me":        map[string]any{"id": u.ID, "name": u.Name, "login": u.Login, "role": u.Role, "lang": u.Lang},
+		"me":        map[string]any{"id": u.ID, "name": u.Name, "login": u.Login, "role": u.Role, "lang": u.Lang, "perms": effectivePerms(u)},
 		"settings":  d.Settings,
 		"locations": d.Locations,
 		"stock":     d.Stock,
@@ -265,7 +265,11 @@ func (a *App) state(u *User) map[string]any {
 func safeUsers(us []User) []map[string]any {
 	out := []map[string]any{}
 	for _, u := range us {
-		out = append(out, map[string]any{"id": u.ID, "name": u.Name, "login": u.Login, "role": u.Role, "active": u.Active, "lang": u.Lang})
+		cp := u
+		out = append(out, map[string]any{
+			"id": u.ID, "name": u.Name, "login": u.Login, "role": u.Role,
+			"active": u.Active, "lang": u.Lang, "customPerms": u.CustomPerms, "perms": effectivePerms(&cp),
+		})
 	}
 	return out
 }
@@ -500,16 +504,16 @@ func (a *App) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/suppliers", a.h("buy", true, a.saveSupplier))
 
 	// customers
-	mux.HandleFunc("POST /api/customers", a.h("", true, a.saveCustomer))
-	mux.HandleFunc("POST /api/customers/delete", a.h("admin", true, a.deleteCustomer))
+	mux.HandleFunc("POST /api/customers", a.h("customers", true, a.saveCustomer))
+	mux.HandleFunc("POST /api/customers/delete", a.h("delete", true, a.deleteCustomer))
 
 	// orders
-	mux.HandleFunc("POST /api/orders", a.h("", true, a.saveOrder))
-	mux.HandleFunc("POST /api/orders/status", a.h("", true, a.orderStatus))
-	mux.HandleFunc("POST /api/orders/payment", a.h("", true, a.orderPayment))
-	mux.HandleFunc("POST /api/orders/delete", a.h("admin", true, a.deleteOrder))
-	mux.HandleFunc("POST /api/orders/import", a.h("", true, a.importOrders))
-	mux.HandleFunc("POST /api/returns", a.h("", true, a.saveReturn))
+	mux.HandleFunc("POST /api/orders", a.h("orders", true, a.saveOrder))
+	mux.HandleFunc("POST /api/orders/status", a.h("orders", true, a.orderStatus))
+	mux.HandleFunc("POST /api/orders/payment", a.h("orders", true, a.orderPayment))
+	mux.HandleFunc("POST /api/orders/delete", a.h("delete", true, a.deleteOrder))
+	mux.HandleFunc("POST /api/orders/import", a.h("orders", true, a.importOrders))
+	mux.HandleFunc("POST /api/returns", a.h("orders", true, a.saveReturn))
 
 	// purchasing
 	mux.HandleFunc("POST /api/po", a.h("buy", true, a.savePO))
@@ -543,13 +547,13 @@ func (a *App) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/webhook/social", a.webhookSocial)
 	mux.HandleFunc("POST /api/webhook/social", a.webhookSocial)
 	mux.HandleFunc("GET /api/social/feed", a.socialFeed)
-	mux.HandleFunc("POST /api/social/sync", a.h("", false, a.socialSync))
-	mux.HandleFunc("POST /api/social/test", a.h("", false, a.socialTest))
-	mux.HandleFunc("POST /api/social/status", a.h("", true, a.socialStatus))
-	mux.HandleFunc("POST /api/social/delete", a.h("admin", true, a.socialDelete))
+	mux.HandleFunc("POST /api/social/sync", a.h("social", false, a.socialSync))
+	mux.HandleFunc("POST /api/social/test", a.h("social", false, a.socialTest))
+	mux.HandleFunc("POST /api/social/status", a.h("social", true, a.socialStatus))
+	mux.HandleFunc("POST /api/social/delete", a.h("delete", true, a.socialDelete))
 
-	// admin
-	mux.HandleFunc("POST /api/settings", a.h("admin", true, a.saveSettings))
+	// admin / settings
+	mux.HandleFunc("POST /api/settings", a.h("settings", true, a.saveSettings))
 	mux.HandleFunc("POST /api/users", a.h("admin", true, a.saveUser))
 	mux.HandleFunc("POST /api/backup", a.h("admin", false, a.backupNow))
 	mux.HandleFunc("GET /api/backups", a.h("admin", false, a.listBackups))

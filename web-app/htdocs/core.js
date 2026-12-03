@@ -27,9 +27,33 @@ const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const t = s => (LANG === 'si' && typeof SI !== 'undefined' && SI[s]) || (LANG === 'ta' && typeof TA !== 'undefined' && TA[s]) || s;
 const num = v => { const n = parseFloat(String(v).replace(/,/g, '')); return isFinite(n) ? n : 0; };
 const r2 = n => Math.round((n + Number.EPSILON) * 100) / 100;
-const isAdmin = () => S && S.me.role === 'admin';
-const can = p => { const r = S.me.role; if (!p) return true; if (p === 'admin') return r === 'admin'; if (p === 'stock' || p === 'buy') return r === 'admin' || r === 'warehouse'; if (p === 'money') return r === 'admin' || r === 'accounts'; return false; };
-const seeCost = () => S.me.role !== 'sales';
+const PERM_DEFS = [
+  ['orders', 'Orders & returns'],
+  ['social', 'Social & auto-orders'],
+  ['customers', 'Customers'],
+  ['stock', 'Products, stock & couriers'],
+  ['buy', 'Purchasing & suppliers'],
+  ['money', 'Accounts, marketing & reports'],
+  ['cost', 'View item costs & profit'],
+  ['delete', 'Delete orders / customers'],
+  ['settings', 'Manage business settings']
+];
+const ROLE_PERMS = {
+  admin: { orders: true, social: true, customers: true, stock: true, buy: true, money: true, cost: true, delete: true, settings: true },
+  sales: { orders: true, social: true, customers: true, stock: false, buy: false, money: false, cost: false, delete: false, settings: false },
+  warehouse: { orders: true, social: false, customers: true, stock: true, buy: true, money: false, cost: true, delete: false, settings: false },
+  accounts: { orders: true, social: true, customers: true, stock: false, buy: true, money: true, cost: true, delete: false, settings: false }
+};
+const isAdmin = () => !!(S && S.me && S.me.role === 'admin');
+const can = p => {
+  if (!S || !S.me) return false;
+  if (!p) return true;
+  if (S.me.role === 'admin') return true;
+  if (p === 'admin') return false;
+  if (S.me.perms && typeof S.me.perms === 'object') return !!S.me.perms[p];
+  return !!(ROLE_PERMS[S.me.role] || ROLE_PERMS.sales)[p];
+};
+const seeCost = () => can('cost');
 const roleLabel = r => t({ admin: 'Owner / Admin', sales: 'Sales staff', warehouse: 'Warehouse / Purchasing', accounts: 'Accountant' }[r] || r);
 function money(n) {
   return (S ? S.settings.currency : 'Rs.') + ' ' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -176,13 +200,16 @@ const PAGES = {};   // name -> {title, icon, roles, render(), mount()}
 function navItems() {
   const newCount = S.orders.filter(o => o.status === 'new' && !o.cancelled).length;
   const inboxCount = (S.socialInbox || []).filter(x => x.status === 'new').length;
-  const items = [
-    ['dashboard', '▦', 'Dashboard'], ['orders', '🧾', 'Orders', newCount], ['social', '🔗', 'Social & Auto-Orders', inboxCount], ['products', '📦', 'Products'], ['stock', '🏬', 'Stock'],
-    ['customers', '👥', 'Customers'], ['delivery', '🚚', 'Couriers & COD'], ['returns', '↩', 'Returns']
-  ];
-  if (S.me.role !== 'sales') items.splice(5, 0, ['purchasing', '🛒', 'Purchasing']);
+  const items = [['dashboard', '▦', 'Dashboard']];
+  if (can('orders')) items.push(['orders', '🧾', 'Orders', newCount]);
+  if (can('social')) items.push(['social', '🔗', 'Social & Auto-Orders', inboxCount]);
+  if (can('stock') || can('orders')) items.push(['products', '📦', 'Products'], ['stock', '🏬', 'Stock']);
+  if (can('buy')) items.push(['purchasing', '🛒', 'Purchasing']);
+  if (can('customers') || can('orders')) items.push(['customers', '👥', 'Customers']);
+  if (can('stock') || can('orders')) items.push(['delivery', '🚚', 'Couriers & COD']);
+  if (can('orders')) items.push(['returns', '↩', 'Returns']);
   if (can('money')) items.push(['accounts', '💰', 'Accounts'], ['marketing', '📣', 'Marketing'], ['reports', '📈', 'Reports']);
-  if (isAdmin()) items.push(['settings', '⚙', 'Settings']);
+  if (isAdmin() || can('settings')) items.push(['settings', '⚙', 'Settings']);
   return items;
 }
 function route() { return (location.hash.replace(/^#\/?/, '') || 'dashboard').split('/')[0]; }
@@ -224,7 +251,7 @@ function render() {
 async function setTheme(th) {
   applyTheme(th);
   try { localStorage.setItem('lse_theme', THEME); } catch (e) {}
-  if (S && isAdmin()) {
+  if (S && can('settings')) {
     S.settings.theme = THEME;
     api('POST', '/api/settings', S.settings).catch(() => {});
   }

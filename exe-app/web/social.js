@@ -32,7 +32,7 @@ PAGES.social = {
         <td>${x.lines.length ? x.lines.map(l => `<div class="small">${esc(l.name)} <b>×${l.qty}</b></div>`).join('') + `<div class="small"><b>${money(x.subtotal)}</b></div>` : `<span class="muted small">${t('Needs item match')}</span>`}</td>
         <td style="max-width:260px"><div class="small" style="white-space:pre-wrap;max-height:70px;overflow:auto">${esc(x.message)}</div>${x.note ? `<div class="muted small">${esc(x.note)}</div>` : ''}</td>
         <td>${stBadge(x.status)}${x.orderNo ? `<div class="small"><button class="link" data-openo="${x.orderId}">${esc(x.orderNo)}</button></div>` : ''}</td>
-        <td class="num" style="white-space:nowrap">${x.status === 'new' ? `<button class="btn sm pri" data-place="${x.id}">${t('Place Order')}</button> <button class="btn sm" data-ign="${x.id}">${t('Ignore')}</button>` : x.orderId ? `<button class="btn sm" data-openo="${x.orderId}">${t('Open')}</button>` : `<button class="btn sm" data-re="${x.id}">${t('Restore')}</button>`} ${isAdmin() ? `<button class="btn sm bad" data-del="${x.id}">✕</button>` : ''}</td>
+        <td class="num" style="white-space:nowrap">${x.status === 'new' ? `<button class="btn sm pri" data-place="${x.id}">${t('Place Order')}</button> <button class="btn sm" data-ign="${x.id}">${t('Ignore')}</button>` : x.orderId ? `<button class="btn sm" data-openo="${x.orderId}">${t('Open')}</button>` : `<button class="btn sm" data-re="${x.id}">${t('Restore')}</button>`} ${can('delete') ? `<button class="btn sm bad" data-del="${x.id}">✕</button>` : ''}</td>
       </tr>`).join('')}</tbody></table>` : empty('No incoming social messages yet. Connect a channel or run Test Incoming Order.')}</div>`;
   },
   tab_connect() {
@@ -147,7 +147,7 @@ PAGES.social = {
       try { await navigator.clipboard.writeText(inp.value); toast(t('Copied')); } catch (e) { inp.select(); document.execCommand('copy'); toast(t('Copied')); }
     });
     const sv = $('#soc-save'); if (sv) sv.onclick = async () => {
-      if (!isAdmin()) { toast(t('Only Owner / Admin can change connections'), true); return; }
+      if (!can('settings')) { toast(t('You do not have permission to change settings'), true); return; }
       const v = fv(el);
       v.defaultLocId = +v.defaultLocId || 1;
       const body = Object.assign({}, S.settings, { social: Object.assign({}, S.settings.social || {}, v) });

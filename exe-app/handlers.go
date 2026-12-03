@@ -1664,12 +1664,14 @@ func (a *App) saveSettings(w http.ResponseWriter, r *http.Request, u *User) (any
 func (a *App) saveUser(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
 	s := a.st
 	var in struct {
-		ID       int
-		Name     string
-		Login    string
-		Role     string
-		Password string
-		Active   bool
+		ID          int
+		Name        string
+		Login       string
+		Role        string
+		Password    string
+		Active      bool
+		CustomPerms bool
+		Perms       map[string]bool
 	}
 	if err := dec(r, &in); err != nil {
 		return nil, err
@@ -1680,6 +1682,14 @@ func (a *App) saveUser(w http.ResponseWriter, r *http.Request, u *User) (any, er
 	}
 	if in.Role != "admin" && in.Role != "warehouse" && in.Role != "accounts" {
 		in.Role = "sales"
+	}
+	cleanPerms := map[string]bool{}
+	if in.Role != "admin" && in.CustomPerms {
+		for _, k := range allPermKeys {
+			cleanPerms[k] = in.Perms[k]
+		}
+	} else {
+		in.CustomPerms = false
 	}
 	for _, x := range s.D.Users {
 		if x.ID != in.ID && strings.EqualFold(x.Login, in.Login) {
@@ -1707,10 +1717,11 @@ func (a *App) saveUser(w http.ResponseWriter, r *http.Request, u *User) (any, er
 			return nil, bad("Password must be at least 4 characters")
 		}
 		salt := randHex(8)
-		s.D.Users = append(s.D.Users, User{ID: s.nextID("user"), Name: strings.TrimSpace(in.Name), Login: in.Login, Role: in.Role, Salt: salt, Hash: hashPw(in.Password, salt), Active: true, Lang: s.D.Settings.DefaultLang, Created: nowStr()})
+		s.D.Users = append(s.D.Users, User{ID: s.nextID("user"), Name: strings.TrimSpace(in.Name), Login: in.Login, Role: in.Role, CustomPerms: in.CustomPerms, Perms: cleanPerms, Salt: salt, Hash: hashPw(in.Password, salt), Active: true, Lang: s.D.Settings.DefaultLang, Created: nowStr()})
 		return nil, nil
 	}
 	target.Name, target.Login, target.Role, target.Active = strings.TrimSpace(in.Name), in.Login, in.Role, in.Active
+	target.CustomPerms, target.Perms = in.CustomPerms, cleanPerms
 	if in.Password != "" {
 		if len(in.Password) < 4 {
 			return nil, bad("Password must be at least 4 characters")

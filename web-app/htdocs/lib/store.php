@@ -70,19 +70,54 @@ function addDaysISO(string $iso, int $n): string {
     return date('Y-m-d', strtotime("+$n days", $ts));
 }
 
-function lseCanDo(string $role, string $perm): bool {
-    switch ($perm) {
-        case '':
-            return true;
-        case 'admin':
-            return $role === 'admin';
-        case 'stock':
-        case 'buy':
-            return $role === 'admin' || $role === 'warehouse';
-        case 'money':
-            return $role === 'admin' || $role === 'accounts';
+const LSE_ALL_PERMS = ['orders', 'social', 'customers', 'stock', 'buy', 'money', 'cost', 'delete', 'settings'];
+
+function lseDefaultPermsForRole(string $role): array {
+    $m = [];
+    foreach (LSE_ALL_PERMS as $k) {
+        $m[$k] = false;
     }
-    return false;
+    if ($role === 'admin') {
+        foreach (LSE_ALL_PERMS as $k) $m[$k] = true;
+    } elseif ($role === 'warehouse') {
+        foreach (['orders', 'customers', 'stock', 'buy', 'cost'] as $k) $m[$k] = true;
+    } elseif ($role === 'accounts') {
+        foreach (['orders', 'social', 'customers', 'buy', 'money', 'cost'] as $k) $m[$k] = true;
+    } else {
+        foreach (['orders', 'social', 'customers'] as $k) $m[$k] = true;
+    }
+    return $m;
+}
+
+function lseEffectivePerms(array $u): array {
+    $role = (string)($u['role'] ?? 'sales');
+    if ($role === 'admin') {
+        return lseDefaultPermsForRole('admin');
+    }
+    if (!empty($u['customPerms']) && is_array($u['perms'] ?? null)) {
+        $m = [];
+        foreach (LSE_ALL_PERMS as $k) {
+            $m[$k] = !empty($u['perms'][$k]);
+        }
+        return $m;
+    }
+    return lseDefaultPermsForRole($role);
+}
+
+function lseUserCan(array $u, string $perm): bool {
+    if ($perm === '') return true;
+    if (($u['role'] ?? '') === 'admin') return true;
+    if ($perm === 'admin') return false;
+    $p = lseEffectivePerms($u);
+    return !empty($p[$perm]);
+}
+
+function lseCanDo(string $role, string $perm): bool {
+    if ($perm === '') return true;
+    if ($role === 'admin') return true;
+    if ($perm === 'admin') return false;
+    $p = lseDefaultPermsForRole($role);
+    return !empty($p[$perm]);
 }
 
 function defaultSettings(): array {
@@ -599,9 +634,9 @@ function runAtomic(array &$d, callable $fn) {
 function buildAppState(array $d, array $u, Storage $storage): array {
     $role = (string)($u['role'] ?? '');
     $adm = ($role === 'admin');
-    $seeCost = ($role !== 'sales');
-    $money = lseCanDo($role, 'money');
-    $buy = ($role !== 'sales');
+    $seeCost = lseUserCan($u, 'cost');
+    $money = lseUserCan($u, 'money');
+    $buy = lseUserCan($u, 'buy');
 
     $m = [
         'me' => [
@@ -610,6 +645,7 @@ function buildAppState(array $d, array $u, Storage $storage): array {
             'login' => (string)($u['login'] ?? ''),
             'role' => $role,
             'lang' => (string)($u['lang'] ?? 'en'),
+            'perms' => lseEffectivePerms($u),
         ],
         'settings' => $d['settings'],
         'locations' => $d['locations'],
@@ -699,6 +735,8 @@ function buildAppState(array $d, array $u, Storage $storage): array {
                 'role' => (string)($x['role'] ?? ''),
                 'active' => !empty($x['active']),
                 'lang' => (string)($x['lang'] ?? 'en'),
+                'customPerms' => !empty($x['customPerms']),
+                'perms' => lseEffectivePerms($x),
             ];
         }
         $m['users'] = $safeUsers;
@@ -2895,6 +2933,13 @@ function handleSaveUser(array &$d, array $in): void {
     if ((!$active || $role !== 'admin') && $admins === 0) {
         throw bad('There must be at least one active Owner/Admin');
     }
+    $customPerms = ($role !== 'admin') && !empty($in['customPerms']) && is_array($in['perms'] ?? null);
+    $cleanPerms = [];
+    if ($customPerms) {
+        foreach (LSE_ALL_PERMS as $k) {
+            $cleanPerms[$k] = !empty($in['perms'][$k]);
+        }
+    }
     $pw = (string)($in['password'] ?? '');
     if ($targetIdx === null) {
         if (strlen($pw) < 4) {
@@ -2906,6 +2951,8 @@ function handleSaveUser(array &$d, array $in): void {
             'name' => $name,
             'login' => $login,
             'role' => $role,
+            'customPerms' => $customPerms,
+            'perms' => $cleanPerms,
             'salt' => $salt,
             'hash' => lseHashPw($pw, $salt),
             'active' => true,
@@ -2918,6 +2965,8 @@ function handleSaveUser(array &$d, array $in): void {
     $d['users'][$targetIdx]['login'] = $login;
     $d['users'][$targetIdx]['role'] = $role;
     $d['users'][$targetIdx]['active'] = $active;
+    $d['users'][$targetIdx]['customPerms'] = $customPerms;
+    $d['users'][$targetIdx]['perms'] = $cleanPerms;
     if ($pw !== '') {
         if (strlen($pw) < 4) {
             throw bad('Password must be at least 4 characters');

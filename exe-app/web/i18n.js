@@ -166,7 +166,20 @@ const SI = {
   'Import products from Excel / CSV': 'Excel / CSV වලින් නිෂ්පාදන ඇතුළත් කරන්න',
   'Product image': 'භාණ්ඩයේ පින්තූරය',
   'No image': 'පින්තූරයක් නැත',
-  'Send status update': 'තත්ත්වය WhatsApp කරන්න'
+  'Send status update': 'තත්ත්වය WhatsApp කරන්න',
+  'Users & Permissions': 'පරිශීලකයන් සහ අවසර',
+  'Permissions': 'අවසර (Permissions)',
+  'Full access': 'සම්පූර්ණ අවසරය',
+  'Custom': 'වෙනස් කළ',
+  'Reset to role defaults': 'පෙරනිමි අවසර වලට යළි සකසන්න',
+  'Orders & returns': 'ඇණවුම් සහ ආපසු ලැබීම්',
+  'Social & auto-orders': 'සමාජ මාධ්‍ය සහ Auto-Orders',
+  'Products, stock & couriers': 'නිෂ්පාදන, තොග සහ කුරියර්',
+  'Purchasing & suppliers': 'මිලදී ගැනීම් සහ සැපයුම්කරුවන්',
+  'Accounts, marketing & reports': 'ගිණුම්, අලෙවි ප්‍රවර්ධන සහ වාර්තා',
+  'View item costs & profit': 'පිරිවැය සහ ලාභය බැලීම',
+  'Delete orders / customers': 'ඇණවුම් / පාරිභෝගිකයන් මැකීම',
+  'Manage business settings': 'ව්‍යාපාර සැකසුම් වෙනස් කිරීම'
 };
 
 // Tamil translations. Keys are the English UI text; missing keys fall back to English.
@@ -255,5 +268,16 @@ const TA = {
   'Audit log': 'செயல் பதிவு', 'Data & backup': 'தரவு & காப்பு',
   'Customers': 'வாடிக்கையாளர்கள்', 'New customer': 'புதிய வாடிக்கையாளர்', 'Suppliers': 'சப்ளையர்கள்',
   'Delivery queue': 'டெலிவரி வரிசை', 'COD settlement': 'COD கணக்கு', 'Expenses': 'செலவுகள்',
-  'Download Excel': 'Excel பதிவிறக்கு', 'Download Excel (all data)': 'Excel பதிவிறக்கு (முழு தரவு)'
+  'Download Excel': 'Excel பதிவிறக்கு', 'Download Excel (all data)': 'Excel பதிவிறக்கு (முழு தரவு)',
+  'Users & Permissions': 'பயனர்கள் & அனுமதிகள்', 'Permissions': 'அனுமதிகள் (Permissions)',
+  'Full access': 'முழு அணுகல்', 'Custom': 'தனிப்பயன்',
+  'Reset to role defaults': 'இயல்புநிலை அனுமதிகளுக்கு மீட்டமை',
+  'Orders & returns': 'ஆர்டர்கள் & திரும்பியவை',
+  'Social & auto-orders': 'சமூக ஊடகம் & தானியங்கி ஆர்டர்',
+  'Products, stock & couriers': 'பொருட்கள், சரக்கு & கூரியர்',
+  'Purchasing & suppliers': 'கொள்முதல் & சப்ளையர்கள்',
+  'Accounts, marketing & reports': 'கணக்குகள், சந்தைப்படுத்தல் & அறிக்கைகள்',
+  'View item costs & profit': 'செலவு & லாபம் பார்வை',
+  'Delete orders / customers': 'ஆர்டர் / வாடிக்கையாளர் நீக்கம்',
+  'Manage business settings': 'வணிக அமைப்புகளை நிர்வகி'
 };

@@ -225,7 +225,7 @@ try {
                 throw bad('Please sign in', 401);
             }
             $user = $d['users'][$userIdx];
-            if (!lseCanDo((string)($user['role'] ?? ''), $rolePerm)) {
+            if (!lseUserCan($user, $rolePerm)) {
                 throw bad('You do not have permission to do this', 403);
             }
             $res = $fn($d, $userIdx);
@@ -355,11 +355,11 @@ try {
         // Customers
         case 'POST /api/customers':
             $in = readJsonBody();
-            jsonOut(200, $withAuth('', true, fn(array &$d, int $ui) => handleSaveCustomer($d, $in, $d['users'][$ui])));
+            jsonOut(200, $withAuth('customers', true, fn(array &$d, int $ui) => handleSaveCustomer($d, $in, $d['users'][$ui])));
 
         case 'POST /api/customers/delete':
             $in = readJsonBody();
-            $withAuth('admin', true, function (array &$d) use ($in): void {
+            $withAuth('delete', true, function (array &$d) use ($in): void {
                 handleDeleteCustomer($d, $in);
             });
             jsonOut(200, ['ok' => true]);
@@ -367,36 +367,36 @@ try {
         // Orders
         case 'POST /api/orders':
             $in = readJsonBody();
-            jsonOut(200, $withAuth('', true, fn(array &$d, int $ui) => handleSaveOrder($d, $in, $d['users'][$ui])));
+            jsonOut(200, $withAuth('orders', true, fn(array &$d, int $ui) => handleSaveOrder($d, $in, $d['users'][$ui])));
 
         case 'POST /api/orders/status':
             $in = readJsonBody();
-            $withAuth('', true, function (array &$d, int $ui) use ($in): void {
+            $withAuth('orders', true, function (array &$d, int $ui) use ($in): void {
                 handleOrderStatus($d, $in, $d['users'][$ui]);
             });
             jsonOut(200, ['ok' => true]);
 
         case 'POST /api/orders/payment':
             $in = readJsonBody();
-            $withAuth('', true, function (array &$d, int $ui) use ($in): void {
+            $withAuth('orders', true, function (array &$d, int $ui) use ($in): void {
                 handleOrderPayment($d, $in, $d['users'][$ui]);
             });
             jsonOut(200, ['ok' => true]);
 
         case 'POST /api/orders/delete':
             $in = readJsonBody();
-            $withAuth('admin', true, function (array &$d, int $ui) use ($in): void {
+            $withAuth('delete', true, function (array &$d, int $ui) use ($in): void {
                 handleDeleteOrder($d, $in, $d['users'][$ui]);
             });
             jsonOut(200, ['ok' => true]);
 
         case 'POST /api/orders/import':
             $in = readJsonBody();
-            jsonOut(200, $withAuth('', true, fn(array &$d, int $ui) => handleImportOrders($d, $in, $d['users'][$ui])));
+            jsonOut(200, $withAuth('orders', true, fn(array &$d, int $ui) => handleImportOrders($d, $in, $d['users'][$ui])));
 
         case 'POST /api/returns':
             $in = readJsonBody();
-            $withAuth('', true, function (array &$d, int $ui) use ($in): void {
+            $withAuth('orders', true, function (array &$d, int $ui) use ($in): void {
                 handleSaveReturn($d, $in, $d['users'][$ui]);
             });
             jsonOut(200, ['ok' => true]);
@@ -531,11 +531,10 @@ try {
                 throw bad('Enter a sample message to test');
             }
             $in['externalId'] = 'test-' . uniqid();
-            $res = $storage->runLocked(true, fn(array &$d) => lseIngestSocialEvents($d, [$in]));
-            jsonOut(200, $res);
+            jsonOut(200, $withAuth('social', true, fn(array &$d) => lseIngestSocialEvents($d, [$in])));
 
         case 'POST /api/social/sync':
-            $sc = $storage->runLocked(false, fn(array $d) => $d['settings']['social'] ?? []);
+            $sc = $withAuth('social', false, fn(array $d) => $d['settings']['social'] ?? []);
             $events = [];
             $errs = [];
             if (!empty($sc['fbPageId']) && !empty($sc['fbToken'])) {
@@ -560,7 +559,7 @@ try {
 
         case 'POST /api/social/status':
             $in = readJsonBody();
-            $withAuth('', true, function (array &$d) use ($in): void {
+            $withAuth('social', true, function (array &$d) use ($in): void {
                 $id = (int)($in['id'] ?? 0);
                 $st = (string)($in['status'] ?? '');
                 foreach ($d['socialInbox'] as &$it) {
@@ -577,7 +576,7 @@ try {
 
         case 'POST /api/social/delete':
             $in = readJsonBody();
-            $withAuth('admin', true, function (array &$d) use ($in): void {
+            $withAuth('delete', true, function (array &$d) use ($in): void {
                 removeByID($d['socialInbox'], (int)($in['id'] ?? 0));
             });
             jsonOut(200, ['ok' => true]);
@@ -585,7 +584,7 @@ try {
         // Settings & Backups
         case 'POST /api/settings':
             $in = readJsonBody();
-            $withAuth('admin', true, function (array &$d) use ($in): void {
+            $withAuth('settings', true, function (array &$d) use ($in): void {
                 handleSaveSettings($d, $in);
             });
             jsonOut(200, ['ok' => true]);

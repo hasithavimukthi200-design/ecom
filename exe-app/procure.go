@@ -94,18 +94,66 @@ type AuditEntry struct {
 
 // ---------- permissions ----------
 
-func canDo(role, perm string) bool {
-	switch perm {
-	case "":
-		return true
-	case "admin":
-		return role == "admin"
-	case "stock", "buy":
-		return role == "admin" || role == "warehouse"
-	case "money":
-		return role == "admin" || role == "accounts"
+var allPermKeys = []string{"orders", "social", "customers", "stock", "buy", "money", "cost", "delete", "settings"}
+
+func defaultPermsForRole(role string) map[string]bool {
+	m := map[string]bool{}
+	for _, k := range allPermKeys {
+		m[k] = false
 	}
-	return false
+	switch role {
+	case "admin":
+		for _, k := range allPermKeys {
+			m[k] = true
+		}
+	case "warehouse":
+		m["orders"], m["customers"], m["stock"], m["buy"], m["cost"] = true, true, true, true, true
+	case "accounts":
+		m["orders"], m["social"], m["customers"], m["buy"], m["money"], m["cost"] = true, true, true, true, true, true
+	default: // sales
+		m["orders"], m["social"], m["customers"] = true, true, true
+	}
+	return m
+}
+
+func effectivePerms(u *User) map[string]bool {
+	if u.Role == "admin" {
+		return defaultPermsForRole("admin")
+	}
+	if u.CustomPerms && u.Perms != nil {
+		m := map[string]bool{}
+		for _, k := range allPermKeys {
+			m[k] = u.Perms[k]
+		}
+		return m
+	}
+	return defaultPermsForRole(u.Role)
+}
+
+func userCan(u *User, perm string) bool {
+	if perm == "" {
+		return true
+	}
+	if u.Role == "admin" {
+		return true
+	}
+	if perm == "admin" {
+		return false
+	}
+	return effectivePerms(u)[perm]
+}
+
+func canDo(role, perm string) bool {
+	if perm == "" {
+		return true
+	}
+	if role == "admin" {
+		return true
+	}
+	if perm == "admin" {
+		return false
+	}
+	return defaultPermsForRole(role)[perm]
 }
 
 func addDaysISO(iso string, n int) string {

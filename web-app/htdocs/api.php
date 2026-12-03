@@ -274,7 +274,7 @@ try {
             $in = readJsonBody();
             $withAuth('', true, function (array &$d, int $ui) use ($in): array {
                 $lang = (string)($in['lang'] ?? '');
-                if ($lang !== 'en' && $lang !== 'si') {
+                if (!in_array($lang, ['en', 'si', 'ta'], true)) {
                     throw bad('Unknown language');
                 }
                 $d['users'][$ui]['lang'] = $lang;
@@ -286,6 +286,33 @@ try {
         case 'POST /api/products':
             $in = readJsonBody();
             jsonOut(200, $withAuth('stock', true, fn(array &$d) => handleSaveProduct($d, $in)));
+
+        case 'POST /api/products/import':
+            $in = readJsonBody();
+            jsonOut(200, $withAuth('stock', true, fn(array &$d, int $ui) => handleImportProducts($d, $in, $d['users'][$ui])));
+
+        case 'GET /api/products/template.xlsx':
+            $bytes = $withAuth('stock', false, fn() => buildProductsTemplateXlsx());
+            header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+            header('Content-Disposition: attachment; filename="products-import-template.xlsx"');
+            header('Content-Length: ' . strlen($bytes));
+            echo $bytes;
+            exit;
+
+        case 'POST /api/xlsx/parse':
+            $in = readJsonBody();
+            $res = $withAuth('', false, function () use ($in): array {
+                $b64 = trim((string)($in['data'] ?? ''));
+                if (str_contains($b64, ',')) {
+                    $b64 = substr($b64, strpos($b64, ',') + 1);
+                }
+                $raw = base64_decode($b64, true);
+                if ($raw === false || $raw === '') {
+                    throw bad('Invalid file data');
+                }
+                return parseXlsxSheets($raw);
+            });
+            jsonOut(200, $res);
 
         case 'POST /api/products/delete':
             $in = readJsonBody();

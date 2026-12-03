@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -85,6 +86,9 @@ func (a *App) saveProduct(w http.ResponseWriter, r *http.Request, u *User) (any,
 	}
 	in.DigitalLink = strings.TrimSpace(in.DigitalLink)
 	in.DigitalNote = strings.TrimSpace(in.DigitalNote)
+	if len(in.Image) > 650_000 {
+		return nil, bad("Product image is too large (max ~500 KB)")
+	}
 	if len(in.Variants) == 0 {
 		return nil, bad("Add at least one variant (even if it is just one size/colour)")
 	}
@@ -194,6 +198,181 @@ func (a *App) saveProduct(w http.ResponseWriter, r *http.Request, u *User) (any,
 	upsertByID(&s.D.Products, in.ID, func(p *Product) int { return p.ID }, in)
 	s.reindex()
 	return map[string]int{"id": in.ID}, nil
+}
+
+func (a *App) parseXlsxHandler(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
+	var in struct {
+		Data string `json:"data"`
+	}
+	if err := dec(r, &in); err != nil {
+		return nil, err
+	}
+	b64 := strings.TrimSpace(in.Data)
+	if i := strings.Index(b64, ","); i >= 0 {
+		b64 = b64[i+1:]
+	}
+	raw, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil || len(raw) == 0 {
+		return nil, bad("Invalid file data")
+	}
+	order, sheets, err := parseXlsxSheets(raw)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"sheetNames": order, "sheets": sheets}, nil
+}
+
+type prodImportRow struct {
+	Row            int     `json:"row"`
+	Name           string  `json:"name"`
+	Category       string  `json:"category"`
+	Kind           string  `json:"kind"`
+	Variant        string  `json:"variant"`
+	SKU            string  `json:"sku"`
+	Barcode        string  `json:"barcode"`
+	Price          float64 `json:"price"`
+	Cost           float64 `json:"cost"`
+	Qty            int     `json:"qty"`
+	Reorder        int     `json:"reorder"`
+	WarrantyMonths int     `json:"warrantyMonths"`
+	DigitalLink    string  `json:"digitalLink"`
+}
+
+func (a *App) importProducts(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
+	s := a.st
+	var in struct {
+		LocID    int             `json:"locId"`
+		Products []prodImportRow `json:"products"`
+	}
+	if err := dec(r, &in); err != nil {
+		return nil, err
+	}
+	if len(in.Products) == 0 {
+		return nil, bad("No product rows to import")
+	}
+	loc := in.LocID
+	if loc == 0 && len(s.D.Locations) > 0 {
+		loc = s.D.Locations[0].ID
+	}
+	if s.locByID(loc) == nil {
+		return nil, bad("Location not found")
+	}
+	type impErr struct {
+		Row   int    `json:"row"`
+		Name  string `json:"name"`
+		Error string `json:"error"`
+	}
+	var errs []impErr
+	created, updated, stockAdded := 0, 0, 0
+
+	err := s.atomic(func() error {
+		skuIdx := map[string]*Product{}
+		skuVar := map[string]*Variant{}
+		prodNameIdx := map[string]*Product{}
+		for i := range s.D.Products {
+			p := &s.D.Products[i]
+			prodNameIdx[strings.ToLower(strings.TrimSpace(p.Name))] = p
+			for j := range p.Variants {
+				v := &p.Variants[j]
+				skuIdx[strings.ToLower(v.SKU)] = p
+				skuVar[strings.ToLower(v.SKU)] = v
+			}
+		}
+		for _, row := range in.Products {
+			nm := strings.TrimSpace(row.Name)
+			sku := strings.TrimSpace(row.SKU)
+			if nm == "" && sku == "" {
+				errs = append(errs, impErr{row.Row, row.Name, "Product name or SKU is required"})
+				continue
+			}
+			if row.Price < 0 || row.Cost < 0 || row.Qty < 0 || row.Reorder < 0 {
+				errs = append(errs, impErr{row.Row, nm, "Price, cost, qty and reorder cannot be negative"})
+				continue
+			}
+			kind := strings.ToLower(strings.TrimSpace(row.Kind))
+			if kind != "digital" && kind != "service" {
+				kind = "physical"
+			}
+			// 1. Existing SKU match -> update variant + add stock
+			if sku != "" {
+				if ev, ok := skuVar[strings.ToLower(sku)]; ok {
+					ep := skuIdx[strings.ToLower(sku)]
+					if row.Price > 0 {
+						ev.Price = row.Price
+					}
+					if row.Cost > 0 {
+						ev.Cost = row.Cost
+					}
+					if row.Barcode != "" {
+						ev.Barcode = strings.TrimSpace(row.Barcode)
+					}
+					if row.Variant != "" {
+						ev.Attrs = strings.TrimSpace(row.Variant)
+					}
+					if row.Reorder > 0 {
+						ev.Reorder = row.Reorder
+					}
+					if row.DigitalLink != "" {
+						ev.DigitalLink = strings.TrimSpace(row.DigitalLink)
+					}
+					if row.Qty > 0 && s.tracked(ep) {
+						s.addStock(ev.ID, loc, row.Qty, "in", "IMPORT", "Imported product stock", ev.Cost, u.Name)
+						stockAdded += row.Qty
+					}
+					updated++
+					continue
+				}
+			}
+			if nm == "" {
+				errs = append(errs, impErr{row.Row, sku, "Product name is required for new SKU"})
+				continue
+			}
+			vid := s.nextID("variant")
+			if sku == "" {
+				sku = fmt.Sprintf("SKU-%05d", vid)
+			}
+			nv := Variant{
+				ID: vid, SKU: sku, Barcode: strings.TrimSpace(row.Barcode), Attrs: strings.TrimSpace(row.Variant),
+				Price: row.Price, Cost: row.Cost, Reorder: row.Reorder, DigitalLink: strings.TrimSpace(row.DigitalLink),
+			}
+			// 2. Existing Product by name -> append variant
+			if ep, ok := prodNameIdx[strings.ToLower(nm)]; ok {
+				ep.Variants = append(ep.Variants, nv)
+				nvPtr := &ep.Variants[len(ep.Variants)-1]
+				skuIdx[strings.ToLower(sku)] = ep
+				skuVar[strings.ToLower(sku)] = nvPtr
+				if row.Qty > 0 && s.tracked(ep) {
+					s.addStock(nvPtr.ID, loc, row.Qty, "in", "IMPORT", "Imported product stock", nvPtr.Cost, u.Name)
+					stockAdded += row.Qty
+				}
+				updated++
+				continue
+			}
+			// 3. Brand new Product
+			np := Product{
+				ID: s.nextID("product"), Name: nm, Category: strings.TrimSpace(row.Category), Kind: kind,
+				WarrantyMonths: max(0, row.WarrantyMonths), Active: true,
+				DigitalLink: strings.TrimSpace(row.DigitalLink),
+				Variants:    []Variant{nv},
+			}
+			s.D.Products = append(s.D.Products, np)
+			ep := &s.D.Products[len(s.D.Products)-1]
+			prodNameIdx[strings.ToLower(nm)] = ep
+			skuIdx[strings.ToLower(sku)] = ep
+			skuVar[strings.ToLower(sku)] = &ep.Variants[0]
+			if row.Qty > 0 && s.tracked(ep) {
+				s.addStock(nv.ID, loc, row.Qty, "in", "IMPORT", "Imported product stock", nv.Cost, u.Name)
+				stockAdded += row.Qty
+			}
+			created++
+		}
+		s.reindex()
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"created": created, "updated": updated, "stockAdded": stockAdded, "errors": errs}, nil
 }
 
 func (a *App) deleteProduct(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
@@ -1416,7 +1595,7 @@ func (a *App) saveSettings(w http.ResponseWriter, r *http.Request, u *User) (any
 	default:
 		in.LabelSize = "A6"
 	}
-	if in.DefaultLang != "si" {
+	if in.DefaultLang != "si" && in.DefaultLang != "ta" {
 		in.DefaultLang = "en"
 	}
 	switch in.Theme {

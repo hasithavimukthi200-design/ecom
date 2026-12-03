@@ -124,11 +124,20 @@ function defaultSettings(): array {
             ['key' => 'other', 'name' => 'Other', 'commission' => 0.0, 'fixedFee' => 0.0],
         ],
         'waConfirm' => 'Hello {name}, your order {order} is confirmed. Total: {total}. Thank you for shopping with {business}!',
+        'waPacked' => 'Hello {name}, your order {order} is packed and ready for dispatch from {business}!',
         'waShipped' => 'Hello {name}, your order {order} has been shipped via {courier}. Tracking/Waybill: {waybill}. {cod}',
+        'waDelivered' => 'Hello {name}, your order {order} has been delivered! Thank you for shopping with {business}. We look forward to serving you again!',
         'waDigital' => "Hello {name}, thank you for purchasing from {business}! Here are your digital download/access links for order {order}:\n\n{links}\n\nThank you!",
         'waConfirmSi' => 'ආයුබෝවන් {name}, ඔබගේ ඇණවුම {order} තහවුරු කළා. මුළු මුදල {total}. {business} වෙතින් ගත්තාට ස්තූතියි!',
+        'waPackedSi' => 'ආයුබෝවන් {name}, ඔබගේ ඇණවුම {order} ඇසුරුම් කර යැවීමට සූදානම් කර ඇත. ({business})',
         'waShippedSi' => 'ආයුබෝවන් {name}, ඔබගේ ඇණවුම {order} {courier} මගින් යවා ඇත. Waybill: {waybill}. {cod}',
+        'waDeliveredSi' => 'ආයුබෝවන් {name}, ඔබගේ ඇණවුම {order} සාර්ථකව භාර දෙන ලදී! {business} වෙතින් මිලදී ගත්තාට ස්තූතියි!',
         'waDigitalSi' => "ආයුබෝවන් {name}, {business} වෙතින් මිලදී ගත්තාට ස්තූතියි! ඔබගේ ඇණවුම ({order}) සඳහා Digital Product සබැඳි (Links) පහතින් ලබාගන්න:\n\n{links}\n\nස්තූතියි!",
+        'waConfirmTa' => 'வணக்கம் {name}, உங்கள் ஆர்டர் {order} உறுதி செய்யப்பட்டது. மொத்த தொகை: {total}. {business} மூலம் வாங்கியதற்கு நன்றி!',
+        'waPackedTa' => 'வணக்கம் {name}, உங்கள் ஆர்டர் {order} பேக் செய்யப்பட்டு அனுப்ப தயாராக உள்ளது! ({business})',
+        'waShippedTa' => 'வணக்கம் {name}, உங்கள் ஆர்டர் {order} {courier} மூலம் அனுப்பப்பட்டது. Tracking/Waybill: {waybill}. {cod}',
+        'waDeliveredTa' => 'வணக்கம் {name}, உங்கள் ஆர்டர் {order} வெற்றிகரமாக டெலிவரி செய்யப்பட்டது! {business} உடன் வாங்கியதற்கு நன்றி!',
+        'waDigitalTa' => "வணக்கம் {name}, {business} மூலம் வாங்கியதற்கு நன்றி! உங்கள் ஆர்டர் ({order}) க்கான டிஜிட்டல் இணைப்புகள் (Links):\n\n{links}\n\nநன்றி!",
     ];
 }
 
@@ -832,6 +841,10 @@ function handleSaveProduct(array &$d, array $in): array {
         $d['seq']['product'] = $newID;
     }
     $d['seq']['variant'] = $nextVar;
+    $img = (string)($in['image'] ?? '');
+    if (strlen($img) > 650000) {
+        throw bad('Product image is too large (max ~500 KB)');
+    }
     $prod = [
         'id' => $newID,
         'name' => $name,
@@ -843,12 +856,118 @@ function handleSaveProduct(array &$d, array $in): array {
         'isBundle' => $isBundle,
         'bundle' => $bundle,
         'variants' => $variants,
+        'image' => $img,
         'digitalLink' => trim((string)($in['digitalLink'] ?? '')),
         'digitalNote' => trim((string)($in['digitalNote'] ?? '')),
         'notes' => (string)($in['notes'] ?? ''),
     ];
     upsertByID($d['products'], $newID, $prod);
     return ['id' => $newID];
+}
+
+function handleImportProducts(array &$d, array $in, array $u): array {
+    $rows = is_array($in['products'] ?? null) ? $in['products'] : [];
+    if (count($rows) === 0) {
+        throw bad('No product rows to import');
+    }
+    $loc = (int)($in['locId'] ?? 0);
+    if ($loc === 0 && !empty($d['locations'])) {
+        $loc = (int)$d['locations'][0]['id'];
+    }
+    if (locByID($d, $loc) === null) {
+        throw bad('Location not found');
+    }
+    $created = 0; $updated = 0; $stockAdded = 0; $errs = [];
+    runAtomic($d, function (array &$d) use ($rows, $loc, $u, &$created, &$updated, &$stockAdded, &$errs): void {
+        $skuMap = [];
+        $nameMap = [];
+        foreach ($d['products'] as $pi => $p) {
+            $nameMap[strtolower(trim((string)$p['name']))] = $pi;
+            foreach ($p['variants'] ?? [] as $vi => $v) {
+                $skuMap[strtolower((string)$v['sku'])] = [$pi, $vi];
+            }
+        }
+        foreach ($rows as $row) {
+            $rowNo = (int)($row['row'] ?? 0);
+            $nm = trim((string)($row['name'] ?? ''));
+            $sku = trim((string)($row['sku'] ?? ''));
+            if ($nm === '' && $sku === '') {
+                $errs[] = ['row' => $rowNo, 'name' => $nm, 'error' => 'Product name or SKU is required'];
+                continue;
+            }
+            $price = (float)($row['price'] ?? 0);
+            $cost = (float)($row['cost'] ?? 0);
+            $qty = (int)($row['qty'] ?? 0);
+            $reord = (int)($row['reorder'] ?? 0);
+            if ($price < 0 || $cost < 0 || $qty < 0 || $reord < 0) {
+                $errs[] = ['row' => $rowNo, 'name' => $nm, 'error' => 'Price, cost, qty and reorder cannot be negative'];
+                continue;
+            }
+            $kind = strtolower(trim((string)($row['kind'] ?? 'physical')));
+            if ($kind !== 'digital' && $kind !== 'service') $kind = 'physical';
+            $dlink = trim((string)($row['digitalLink'] ?? ''));
+            $varAttrs = trim((string)($row['variant'] ?? ''));
+            $barcode = trim((string)($row['barcode'] ?? ''));
+
+            if ($sku !== '' && isset($skuMap[strtolower($sku)])) {
+                [$pi, $vi] = $skuMap[strtolower($sku)];
+                $v = &$d['products'][$pi]['variants'][$vi];
+                if ($price > 0) $v['price'] = $price;
+                if ($cost > 0) $v['cost'] = $cost;
+                if ($barcode !== '') $v['barcode'] = $barcode;
+                if ($varAttrs !== '') $v['attrs'] = $varAttrs;
+                if ($reord > 0) $v['reorder'] = $reord;
+                if ($dlink !== '') $v['digitalLink'] = $dlink;
+                if ($qty > 0 && trackedProduct($d['products'][$pi])) {
+                    addStock($d, (int)$v['id'], $loc, $qty, 'in', 'IMPORT', 'Imported product stock', (float)$v['cost'], (string)($u['name'] ?? ''));
+                    $stockAdded += $qty;
+                }
+                unset($v);
+                $updated++;
+                continue;
+            }
+            if ($nm === '') {
+                $errs[] = ['row' => $rowNo, 'name' => $sku, 'error' => 'Product name is required for new SKU'];
+                continue;
+            }
+            $vid = nextID($d, 'variant');
+            if ($sku === '') $sku = sprintf('SKU-%05d', $vid);
+            $nv = [
+                'id' => $vid, 'sku' => $sku, 'barcode' => $barcode, 'attrs' => $varAttrs,
+                'price' => $price, 'cost' => $cost, 'reorder' => $reord, 'digitalLink' => $dlink,
+            ];
+            $nk = strtolower($nm);
+            if (isset($nameMap[$nk])) {
+                $pi = $nameMap[$nk];
+                $d['products'][$pi]['variants'][] = $nv;
+                $vi = count($d['products'][$pi]['variants']) - 1;
+                $skuMap[strtolower($sku)] = [$pi, $vi];
+                if ($qty > 0 && trackedProduct($d['products'][$pi])) {
+                    addStock($d, $vid, $loc, $qty, 'in', 'IMPORT', 'Imported product stock', $cost, (string)($u['name'] ?? ''));
+                    $stockAdded += $qty;
+                }
+                $updated++;
+                continue;
+            }
+            $pid = nextID($d, 'product');
+            $np = [
+                'id' => $pid, 'name' => $nm, 'category' => trim((string)($row['category'] ?? '')),
+                'kind' => $kind, 'unit' => '', 'warrantyMonths' => max(0, (int)($row['warrantyMonths'] ?? 0)),
+                'active' => true, 'isBundle' => false, 'bundle' => [], 'variants' => [$nv],
+                'image' => '', 'digitalLink' => $dlink, 'digitalNote' => '', 'notes' => '',
+            ];
+            $d['products'][] = $np;
+            $pi = count($d['products']) - 1;
+            $nameMap[$nk] = $pi;
+            $skuMap[strtolower($sku)] = [$pi, 0];
+            if ($qty > 0 && trackedProduct($np)) {
+                addStock($d, $vid, $loc, $qty, 'in', 'IMPORT', 'Imported product stock', $cost, (string)($u['name'] ?? ''));
+                $stockAdded += $qty;
+            }
+            $created++;
+        }
+    });
+    return ['created' => $created, 'updated' => $updated, 'stockAdded' => $stockAdded, 'errors' => $errs];
 }
 
 function handleDeleteProduct(array &$d, array $in): array {
@@ -2678,7 +2797,8 @@ function handleSaveSettings(array &$d, array $in): void {
     } else {
         $st['labelSize'] = 'A6';
     }
-    $st['defaultLang'] = (($st['defaultLang'] ?? '') === 'si') ? 'si' : 'en';
+    $dl = (string)($st['defaultLang'] ?? 'en');
+    $st['defaultLang'] = in_array($dl, ['en', 'si', 'ta'], true) ? $dl : 'en';
     $th = (string)($st['theme'] ?? 'default');
     $st['theme'] = in_array($th, ['default', 'dark', 'light', 'christmas', 'newyear'], true) ? $th : 'default';
     $st['promoTitle'] = trim((string)($st['promoTitle'] ?? ''));

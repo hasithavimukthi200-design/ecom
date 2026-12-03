@@ -24,7 +24,7 @@ const UI = {};                      // per-page UI state (filters etc.)
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const t = s => (LANG === 'si' && typeof SI !== 'undefined' && SI[s]) || s;
+const t = s => (LANG === 'si' && typeof SI !== 'undefined' && SI[s]) || (LANG === 'ta' && typeof TA !== 'undefined' && TA[s]) || s;
 const num = v => { const n = parseFloat(String(v).replace(/,/g, '')); return isFinite(n) ? n : 0; };
 const r2 = n => Math.round((n + Number.EPSILON) * 100) / 100;
 const isAdmin = () => S && S.me.role === 'admin';
@@ -206,7 +206,7 @@ function render() {
         <button class="promo-pill ${S.settings.promoActive ? 'on' : ''}" id="top-promo" title="${esc(t('Promotion status'))}">${S.settings.promoActive ? `🎉 ${esc(S.settings.promoTitle || t('Promotion Active'))}` : `🏷 ${t('Promo OFF')}`}</button>
         <select id="themesel" class="theme-sel" aria-label="Theme">${THEMES.map(([k, l]) => `<option value="${k}" ${THEME === k ? 'selected' : ''}>${esc(t(l))}</option>`).join('')}</select>
         <span class="muted small">${esc(S.settings.businessName)}</span>
-        <div class="seg" id="langseg"><button data-l="en" class="${LANG === 'en' ? 'on' : ''}">EN</button><button data-l="si" class="${LANG === 'si' ? 'on' : ''}">සිං</button></div>
+        <div class="seg" id="langseg"><button data-l="en" class="${LANG === 'en' ? 'on' : ''}">EN</button><button data-l="si" class="${LANG === 'si' ? 'on' : ''}">සිං</button><button data-l="ta" class="${LANG === 'ta' ? 'on' : ''}">தமிழ்</button></div>
       </div>
       <div class="page" id="page">${pg.render()}</div>
     </div></div>`;
@@ -249,7 +249,7 @@ setInterval(async () => {
 }, 20000);
 async function setLang(l) {
   LANG = l; try { localStorage.setItem('lse_lang', l); } catch (e) {}
-  document.documentElement.lang = l === 'si' ? 'si' : 'en';
+  document.documentElement.lang = l === 'si' || l === 'ta' ? l : 'en';
   if (S) { api('POST', '/api/lang', { lang: l }).catch(() => {}); render(); }
 }
 async function reload(keepScroll) { S = await api('GET', '/api/state'); index(); render(); }
@@ -267,8 +267,47 @@ function monthStart() { return today().slice(0, 8) + '01'; }
 // phone helpers
 function waNumber(p) {
   let d = String(p || '').replace(/\D/g, '');
-  if (d.startsWith('0')) d = '94' + d.slice(1);
-  else if (d.length === 9) d = '94' + d;
+  if (!d) return '';
+  if (d.startsWith('00')) d = d.slice(2);
+  else if (d.startsWith('0')) d = '94' + d.slice(1);
+  else if (d.length === 9 && d.startsWith('7')) d = '94' + d;
   return d;
 }
-function waLink(phone, text) { return 'https://wa.me/' + waNumber(phone) + '?text=' + encodeURIComponent(text); }
+function waLink(phone, text) {
+  const n = waNumber(phone);
+  return 'https://wa.me/' + n + '?text=' + encodeURIComponent(text || '');
+}
+function compressImage(file, maxDim = 340) {
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onerror = () => rej(new Error('Could not read image'));
+    r.onload = () => {
+      const img = new Image();
+      img.onerror = () => rej(new Error('Invalid image file'));
+      img.onload = () => {
+        const sc = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+        const w = Math.max(1, Math.round(img.width * sc)), h = Math.max(1, Math.round(img.height * sc));
+        const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+        const ctx = cv.getContext('2d'); ctx.drawImage(img, 0, 0, w, h);
+        res(cv.toDataURL('image/jpeg', 0.82));
+      };
+      img.src = r.result;
+    };
+    r.readAsDataURL(file);
+  });
+}
+async function readSpreadsheetFile(file) {
+  const nm = (file.name || '').toLowerCase();
+  if (nm.endsWith('.xlsx') || nm.endsWith('.xlsm')) {
+    const b64 = await new Promise((res, rej) => {
+      const fr = new FileReader();
+      fr.onload = () => res(fr.result);
+      fr.onerror = () => rej(new Error('Could not read Excel file'));
+      fr.readAsDataURL(file);
+    });
+    const parsed = await api('POST', '/api/xlsx/parse', { data: b64 });
+    return (parsed.sheetNames || []).map(s => ({ name: s, rows: (parsed.sheets || {})[s] || [] }));
+  }
+  const rows = parseCSV(await file.text());
+  return [{ name: 'CSV', rows }];
+}

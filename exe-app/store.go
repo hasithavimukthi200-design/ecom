@@ -41,11 +41,20 @@ type Settings struct {
 	Social         SocialConfig       `json:"social"`
 	Channels       []Channel          `json:"channels"`
 	WaConfirm      string             `json:"waConfirm"`
+	WaPacked       string             `json:"waPacked"`
 	WaShipped      string             `json:"waShipped"`
+	WaDelivered    string             `json:"waDelivered"`
 	WaDigital      string             `json:"waDigital"`
 	WaConfirmSi    string             `json:"waConfirmSi"`
+	WaPackedSi     string             `json:"waPackedSi"`
 	WaShippedSi    string             `json:"waShippedSi"`
+	WaDeliveredSi  string             `json:"waDeliveredSi"`
 	WaDigitalSi    string             `json:"waDigitalSi"`
+	WaConfirmTa    string             `json:"waConfirmTa"`
+	WaPackedTa     string             `json:"waPackedTa"`
+	WaShippedTa    string             `json:"waShippedTa"`
+	WaDeliveredTa  string             `json:"waDeliveredTa"`
+	WaDigitalTa    string             `json:"waDigitalTa"`
 	Statuses       map[string]string  `json:"-"`
 	ExpenseCats    []string           `json:"expenseCats"`
 	OpeningCash    float64            `json:"openingCash"`
@@ -93,6 +102,7 @@ type Product struct {
 	IsBundle       bool         `json:"isBundle"`
 	Bundle         []BundleItem `json:"bundle"`
 	Variants       []Variant    `json:"variants"`
+	Image          string       `json:"image"`
 	DigitalLink    string       `json:"digitalLink"`
 	DigitalNote    string       `json:"digitalNote"`
 	Notes          string       `json:"notes"`
@@ -434,12 +444,21 @@ func defaultSettings() Settings {
 			{"website", "Website", 0, 0}, {"facebook", "Facebook", 0, 0}, {"instagram", "Instagram", 0, 0},
 			{"whatsapp", "WhatsApp", 0, 0}, {"daraz", "Daraz", 8, 0}, {"shop", "Shop / Walk-in", 0, 0}, {"other", "Other", 0, 0},
 		},
-		WaConfirm:   "Hello {name}, your order {order} is confirmed. Total: {total}. Thank you for shopping with {business}!",
-		WaShipped:   "Hello {name}, your order {order} has been shipped via {courier}. Tracking/Waybill: {waybill}. {cod}",
-		WaDigital:   "Hello {name}, thank you for purchasing from {business}! Here are your digital download/access links for order {order}:\n\n{links}\n\nThank you!",
-		WaConfirmSi: "ආයුබෝවන් {name}, ඔබගේ ඇණවුම {order} තහවුරු කළා. මුළු මුදල {total}. {business} වෙතින් ගත්තාට ස්තූතියි!",
-		WaShippedSi: "ආයුබෝවන් {name}, ඔබගේ ඇණවුම {order} {courier} මගින් යවා ඇත. Waybill: {waybill}. {cod}",
-		WaDigitalSi: "ආයුබෝවන් {name}, {business} වෙතින් මිලදී ගත්තාට ස්තූතියි! ඔබගේ ඇණවුම ({order}) සඳහා Digital Product සබැඳි (Links) පහතින් ලබාගන්න:\n\n{links}\n\nස්තූතියි!",
+		WaConfirm:     "Hello {name}, your order {order} is confirmed. Total: {total}. Thank you for shopping with {business}!",
+		WaPacked:      "Hello {name}, your order {order} is packed and ready for dispatch from {business}!",
+		WaShipped:     "Hello {name}, your order {order} has been shipped via {courier}. Tracking/Waybill: {waybill}. {cod}",
+		WaDelivered:   "Hello {name}, your order {order} has been delivered! Thank you for shopping with {business}. We look forward to serving you again!",
+		WaDigital:     "Hello {name}, thank you for purchasing from {business}! Here are your digital download/access links for order {order}:\n\n{links}\n\nThank you!",
+		WaConfirmSi:   "ආයුබෝවන් {name}, ඔබගේ ඇණවුම {order} තහවුරු කළා. මුළු මුදල {total}. {business} වෙතින් ගත්තාට ස්තූතියි!",
+		WaPackedSi:    "ආයුබෝවන් {name}, ඔබගේ ඇණවුම {order} ඇසුරුම් කර යැවීමට සූදානම් කර ඇත. ({business})",
+		WaShippedSi:   "ආයුබෝවන් {name}, ඔබගේ ඇණවුම {order} {courier} මගින් යවා ඇත. Waybill: {waybill}. {cod}",
+		WaDeliveredSi: "ආයුබෝවන් {name}, ඔබගේ ඇණවුම {order} සාර්ථකව භාර දෙන ලදී! {business} වෙතින් මිලදී ගත්තාට ස්තූතියි!",
+		WaDigitalSi:   "ආයුබෝවන් {name}, {business} වෙතින් මිලදී ගත්තාට ස්තූතියි! ඔබගේ ඇණවුම ({order}) සඳහා Digital Product සබැඳි (Links) පහතින් ලබාගන්න:\n\n{links}\n\nස්තූතියි!",
+		WaConfirmTa:   "வணக்கம் {name}, உங்கள் ஆர்டர் {order} உறுதி செய்யப்பட்டது. மொத்த தொகை: {total}. {business} மூலம் வாங்கியதற்கு நன்றி!",
+		WaPackedTa:    "வணக்கம் {name}, உங்கள் ஆர்டர் {order} பேக் செய்யப்பட்டு அனுப்ப தயாராக உள்ளது! ({business})",
+		WaShippedTa:   "வணக்கம் {name}, உங்கள் ஆர்டர் {order} {courier} மூலம் அனுப்பப்பட்டது. Tracking/Waybill: {waybill}. {cod}",
+		WaDeliveredTa: "வணக்கம் {name}, உங்கள் ஆர்டர் {order} வெற்றிகரமாக டெலிவரி செய்யப்பட்டது! {business} உடன் வாங்கியதற்கு நன்றி!",
+		WaDigitalTa:   "வணக்கம் {name}, {business} மூலம் வாங்கியதற்கு நன்றி! உங்கள் ஆர்டர் ({order}) க்கான டிஜிட்டல் இணைப்புகள் (Links):\n\n{links}\n\nநன்றி!",
 	}
 }
 
@@ -473,11 +492,39 @@ func NewStore(dir string) (*Store, error) {
 	if s.D.Settings.Theme == "" {
 		s.D.Settings.Theme = "default"
 	}
+	def := defaultSettings()
+	if s.D.Settings.WaPacked == "" {
+		s.D.Settings.WaPacked = def.WaPacked
+	}
+	if s.D.Settings.WaDelivered == "" {
+		s.D.Settings.WaDelivered = def.WaDelivered
+	}
 	if s.D.Settings.WaDigital == "" {
-		s.D.Settings.WaDigital = defaultSettings().WaDigital
+		s.D.Settings.WaDigital = def.WaDigital
+	}
+	if s.D.Settings.WaPackedSi == "" {
+		s.D.Settings.WaPackedSi = def.WaPackedSi
+	}
+	if s.D.Settings.WaDeliveredSi == "" {
+		s.D.Settings.WaDeliveredSi = def.WaDeliveredSi
 	}
 	if s.D.Settings.WaDigitalSi == "" {
-		s.D.Settings.WaDigitalSi = defaultSettings().WaDigitalSi
+		s.D.Settings.WaDigitalSi = def.WaDigitalSi
+	}
+	if s.D.Settings.WaConfirmTa == "" {
+		s.D.Settings.WaConfirmTa = def.WaConfirmTa
+	}
+	if s.D.Settings.WaPackedTa == "" {
+		s.D.Settings.WaPackedTa = def.WaPackedTa
+	}
+	if s.D.Settings.WaShippedTa == "" {
+		s.D.Settings.WaShippedTa = def.WaShippedTa
+	}
+	if s.D.Settings.WaDeliveredTa == "" {
+		s.D.Settings.WaDeliveredTa = def.WaDeliveredTa
+	}
+	if s.D.Settings.WaDigitalTa == "" {
+		s.D.Settings.WaDigitalTa = def.WaDigitalTa
 	}
 	if s.D.Settings.Social.WebhookSecret == "" {
 		s.D.Settings.Social.WebhookSecret = randHex(16)

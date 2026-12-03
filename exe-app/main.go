@@ -471,7 +471,7 @@ func (a *App) routes(mux *http.ServeMux) {
 		if err := dec(r, &in); err != nil {
 			return nil, err
 		}
-		if in.Lang != "en" && in.Lang != "si" {
+		if in.Lang != "en" && in.Lang != "si" && in.Lang != "ta" {
 			return nil, bad("Unknown language")
 		}
 		u.Lang = in.Lang
@@ -480,6 +480,18 @@ func (a *App) routes(mux *http.ServeMux) {
 
 	// products & stock
 	mux.HandleFunc("POST /api/products", a.h("stock", true, a.saveProduct))
+	mux.HandleFunc("POST /api/products/import", a.h("stock", true, a.importProducts))
+	mux.HandleFunc("GET /api/products/template.xlsx", a.h("stock", false, func(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
+		b, err := productsTemplateXlsx()
+		if err != nil {
+			return nil, err
+		}
+		w.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+		w.Header().Set("Content-Disposition", `attachment; filename="products-import-template.xlsx"`)
+		_, _ = w.Write(b)
+		return rawDone{}, nil
+	}))
+	mux.HandleFunc("POST /api/xlsx/parse", a.h("", false, a.parseXlsxHandler))
 	mux.HandleFunc("POST /api/products/delete", a.h("stock", true, a.deleteProduct))
 	mux.HandleFunc("POST /api/stock/in", a.h("buy", true, a.stockIn))
 	mux.HandleFunc("POST /api/stock/adjust", a.h("stock", true, a.stockAdjust))

@@ -187,16 +187,66 @@ function printLabels(list) {
 }
 
 // ---- WhatsApp ----
+const WA_DEF = {
+  en: {
+    confirm: 'Hello {name}, your order {order} is confirmed. Total: {total}. Thank you for shopping with {business}!',
+    packed: 'Hello {name}, your order {order} is packed and ready for dispatch from {business}!',
+    shipped: 'Hello {name}, your order {order} has been shipped via {courier}. Tracking/Waybill: {waybill}. {cod}',
+    delivered: 'Hello {name}, your order {order} has been delivered! Thank you for shopping with {business}!',
+    digital: 'Hello {name}, thank you for purchasing from {business}! Here are your digital links for order {order}:\n\n{links}'
+  },
+  si: {
+    confirm: 'ආයුබෝවන් {name}, ඔබගේ ඇණවුම {order} තහවුරු කළා. මුළු මුදල {total}. {business} වෙතින් ගත්තාට ස්තූතියි!',
+    packed: 'ආයුබෝවන් {name}, ඔබගේ ඇණවුම {order} ඇසුරුම් කර යැවීමට සූදානම් කර ඇත. ({business})',
+    shipped: 'ආයුබෝවන් {name}, ඔබගේ ඇණවුම {order} {courier} මගින් යවා ඇත. Waybill: {waybill}. {cod}',
+    delivered: 'ආයුබෝවන් {name}, ඔබගේ ඇණවුම {order} සාර්ථකව භාර දෙන ලදී! {business} වෙතින් මිලදී ගත්තාට ස්තූතියි!',
+    digital: 'ආයුබෝවන් {name}, {business} වෙතින් මිලදී ගත්තාට ස්තූතියි! ඔබගේ ඇණවුම ({order}) සඳහා Digital සබැඳි (Links):\n\n{links}'
+  },
+  ta: {
+    confirm: 'வணக்கம் {name}, உங்கள் ஆர்டர் {order} உறுதி செய்யப்பட்டது. மொத்த தொகை: {total}. {business} மூலம் வாங்கியதற்கு நன்றி!',
+    packed: 'வணக்கம் {name}, உங்கள் ஆர்டர் {order} பேக் செய்யப்பட்டு அனுப்ப தயாராக உள்ளது! ({business})',
+    shipped: 'வணக்கம் {name}, உங்கள் ஆர்டர் {order} {courier} மூலம் அனுப்பப்பட்டது. Tracking/Waybill: {waybill}. {cod}',
+    delivered: 'வணக்கம் {name}, உங்கள் ஆர்டர் {order} வெற்றிகரமாக டெலிவரி செய்யப்பட்டது! {business} உடன் வாங்கியதற்கு நன்றி!',
+    digital: 'வணக்கம் {name}, {business} மூலம் வாங்கியதற்கு நன்றி! உங்கள் ஆர்டர் ({order}) க்கான டிஜிட்டல் இணைப்புகள்:\n\n{links}'
+  }
+};
+
+function waStatusKind(o, kind) {
+  if (kind && kind !== 'auto') return kind;
+  if (o.status === 'packed') return 'packed';
+  if (o.status === 'shipped') return 'shipped';
+  if (o.status === 'delivered') return digitalItemsOf(o).length && o.lines.every(l => (l.kind || ((VX[l.variantId] || { p: {} }).p.kind)) === 'digital') ? 'digital' : 'delivered';
+  return 'confirm';
+}
+
 function waText(o, kind) {
-  const s = S.settings, si = LANG === 'si';
-  const tpl = kind === 'shipped' ? (si ? s.waShippedSi : s.waShipped) : (si ? s.waConfirmSi : s.waConfirm);
+  const s = S.settings, l = (LANG === 'si' || LANG === 'ta') ? LANG : 'en';
+  const kKind = waStatusKind(o, kind);
+  const sfx = l === 'si' ? 'Si' : l === 'ta' ? 'Ta' : '';
+  const mapKey = { confirm: 'waConfirm', packed: 'waPacked', shipped: 'waShipped', delivered: 'waDelivered', digital: 'waDigital' }[kKind] || 'waConfirm';
+  const tpl = s[mapKey + sfx] || (WA_DEF[l] && WA_DEF[l][kKind]) || WA_DEF.en[kKind];
   const k = KX[o.courierId];
-  const cod = o.codAmount > 0 ? (si ? 'ගෙවිය යුතු මුදල (COD): ' : 'Please keep ready (COD): ') + money(o.codAmount) : '';
-  return tpl.replace(/\{name\}/g, o.cName).replace(/\{order\}/g, o.no).replace(/\{total\}/g, money(o.total)).replace(/\{business\}/g, s.businessName)
-    .replace(/\{courier\}/g, k ? k.name : '').replace(/\{waybill\}/g, o.waybill || '-').replace(/\{cod\}/g, cod).replace(/\s+$/g, '');
+  const codTxt = o.codAmount > 0 ? (l === 'si' ? 'ගෙවිය යුතු මුදල (COD): ' : l === 'ta' ? 'செலுத்த வேண்டிய தொகை (COD): ' : 'Please keep ready (COD): ') + money(o.codAmount) : '';
+  const bal = Math.max(0, r2(o.total - (o.returnedValue || 0) - o.paid));
+  const itemsTxt = (o.lines || []).map(x => `${x.name}${x.attrs ? ' (' + x.attrs + ')' : ''} x${x.qty}`).join(', ');
+  const links = digitalItemsOf(o).map(x => `• ${x.l.name}${x.link ? '\n  🔗 ' + x.link : ''}${x.note ? '\n  📝 ' + x.note : ''}`).join('\n\n') || '-';
+  return tpl
+    .replace(/\{name\}/g, o.cName || 'Customer')
+    .replace(/\{order\}/g, o.no)
+    .replace(/\{status\}/g, stLabel(o.cancelled ? 'cancelled' : o.status))
+    .replace(/\{items\}/g, itemsTxt)
+    .replace(/\{total\}/g, money(o.total))
+    .replace(/\{paid\}/g, money(o.paid))
+    .replace(/\{balance\}/g, money(bal))
+    .replace(/\{business\}/g, s.businessName)
+    .replace(/\{courier\}/g, k ? k.name : '-')
+    .replace(/\{waybill\}/g, o.waybill || '-')
+    .replace(/\{cod\}/g, codTxt)
+    .replace(/\{links\}/g, links)
+    .replace(/\s+$/g, '');
 }
 function sendWA(o, kind) {
-  if (!o.cPhone) { toast(t('This order has no phone number'), true); return; }
+  if (!o || !waNumber(o.cPhone)) { toast(t('This order has no phone number'), true); return; }
   window.open(waLink(o.cPhone, waText(o, kind)), '_blank');
 }
 function digitalItemsOf(o) {
@@ -208,14 +258,5 @@ function digitalItemsOf(o) {
     return { l, kind, link, note };
   }).filter(x => x.kind === 'digital' || x.kind === 'service' || !!x.link);
 }
-function waDigitalText(o) {
-  const s = S.settings, si = LANG === 'si';
-  const tpl = (si ? s.waDigitalSi : s.waDigital) || (si ? "ආයුබෝවන් {name}, {business} වෙතින් මිලදී ගත්තාට ස්තූතියි! ඔබගේ ඇණවුම ({order}) සඳහා Digital Product සබැඳි (Links) පහතින් ලබාගන්න:\n\n{links}\n\nස්තූතියි!" : "Hello {name}, thank you for purchasing from {business}! Here are your digital download/access links for order {order}:\n\n{links}\n\nThank you!");
-  const items = digitalItemsOf(o);
-  const links = items.map(x => `• ${x.l.name}${x.l.attrs ? ' (' + x.l.attrs + ')' : ''}${x.link ? '\n  🔗 ' + x.link : ''}${x.note ? '\n  📝 ' + x.note : ''}`).join('\n\n') || '-';
-  return tpl.replace(/\{name\}/g, o.cName).replace(/\{order\}/g, o.no).replace(/\{total\}/g, money(o.total)).replace(/\{business\}/g, s.businessName).replace(/\{links\}/g, links).replace(/\s+$/g, '');
-}
-function sendDigitalWA(o) {
-  if (!o.cPhone) { toast(t('This order has no phone number'), true); return; }
-  window.open(waLink(o.cPhone, waDigitalText(o)), '_blank');
-}
+function waDigitalText(o) { return waText(o, 'digital'); }
+function sendDigitalWA(o) { sendWA(o, 'digital'); }

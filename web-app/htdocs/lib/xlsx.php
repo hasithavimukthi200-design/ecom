@@ -351,3 +351,136 @@ function buildWorkbookBytes(array $d): string {
         ['name' => 'Stock Movements', 'rows' => $mv],
     ]);
 }
+
+function buildProductsTemplateXlsx(): string {
+    $rows = [
+        ['Product', 'Category', 'Type', 'Variant', 'SKU', 'Barcode', 'Price', 'Cost', 'Qty', 'Reorder level', 'Warranty (months)', 'Digital Link'],
+        ['Cotton T-Shirt', 'Apparel', 'physical', 'Blue / M', 'TSH-BLU-M', '890100001', 2200, 1200, 25, 5, 0, ''],
+        ['Cotton T-Shirt', 'Apparel', 'physical', 'Blue / L', 'TSH-BLU-L', '890100002', 2200, 1200, 18, 5, 0, ''],
+        ['POS Excel Course', 'Digital', 'digital', '', 'DIG-EXCEL-01', '', 1500, 0, 0, 0, 0, 'https://drive.google.com/example'],
+    ];
+    return buildXlsx([['name' => 'Products', 'rows' => $rows]]);
+}
+
+function xlsxColIdx(string $ref): int {
+    $col = 0;
+    for ($i = 0; $i < strlen($ref); $i++) {
+        $ch = strtoupper($ref[$i]);
+        if ($ch < 'A' || $ch > 'Z') break;
+        $col = $col * 26 + (ord($ch) - ord('A') + 1);
+    }
+    return $col - 1;
+}
+
+function parseXlsxSheets(string $bytes): array {
+    if (!class_exists('ZipArchive')) {
+        throw bad('ZipArchive extension is required to read .xlsx files on this server - please save as CSV and import');
+    }
+    $tmp = tempnam(sys_get_temp_dir(), 'xlsx');
+    if ($tmp === false || file_put_contents($tmp, $bytes) === false) {
+        throw bad('Could not read uploaded Excel file');
+    }
+    $zip = new ZipArchive();
+    if ($zip->open($tmp) !== true) {
+        @unlink($tmp);
+        throw bad('Not a valid .xlsx Excel file');
+    }
+    $shared = [];
+    $ssXml = $zip->getFromName('xl/sharedStrings.xml');
+    if (is_string($ssXml)) {
+        $sx = @simplexml_load_string($ssXml);
+        if ($sx) {
+            foreach ($sx->si as $si) {
+                if (isset($si->t)) {
+                    $shared[] = (string)$si->t;
+                } else {
+                    $txt = '';
+                    foreach ($si->r ?? [] as $r) {
+                        $txt .= (string)($r->t ?? '');
+                    }
+                    $shared[] = $txt;
+                }
+            }
+        }
+    }
+    $rels = [];
+    $relXml = $zip->getFromName('xl/_rels/workbook.xml.rels');
+    if (is_string($relXml)) {
+        $rx = @simplexml_load_string($relXml);
+        if ($rx) {
+            foreach ($rx->Relationship as $r) {
+                $id = (string)$r['Id'];
+                $tgt = ltrim(str_replace('\\', '/', (string)$r['Target']), '/');
+                if (!str_starts_with($tgt, 'xl/')) $tgt = 'xl/' . $tgt;
+                $rels[$id] = $tgt;
+            }
+        }
+    }
+    $metas = [];
+    $wbXml = $zip->getFromName('xl/workbook.xml');
+    if (is_string($wbXml)) {
+        $wx = @simplexml_load_string($wbXml);
+        if ($wx && isset($wx->sheets->sheet)) {
+            $nsR = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+            foreach ($wx->sheets->sheet as $sh) {
+                $nm = (string)$sh['name'];
+                $rid = (string)$sh->attributes($nsR)['id'];
+                if ($nm !== '' && isset($rels[$rid])) {
+                    $metas[] = ['name' => $nm, 'path' => $rels[$rid]];
+                }
+            }
+        }
+    }
+    if (count($metas) === 0) {
+        for ($i = 0; $i < $zip->numFiles; $i++) {
+            $fn = $zip->getNameIndex($i);
+            if ($fn && str_starts_with($fn, 'xl/worksheets/') && str_ends_with($fn, '.xml')) {
+                $metas[] = ['name' => 'Sheet' . (count($metas) + 1), 'path' => $fn];
+            }
+        }
+    }
+    $order = [];
+    $sheets = [];
+    foreach ($metas as $m) {
+        $xml = $zip->getFromName($m['path']);
+        if (!is_string($xml)) continue;
+        $sx = @simplexml_load_string($xml);
+        if (!$sx || !isset($sx->sheetData->row)) continue;
+        $rows = [];
+        foreach ($sx->sheetData->row as $r) {
+            $cur = [];
+            foreach ($r->c as $c) {
+                $t = (string)$c['t'];
+                $ref = (string)$c['r'];
+                $txt = '';
+                if ($t === 's') {
+                    $idx = (int)(string)$c->v;
+                    $txt = $shared[$idx] ?? '';
+                } elseif ($t === 'inlineStr') {
+                    $txt = (string)($c->is->t ?? '');
+                } elseif ($t === 'b') {
+                    $txt = ((string)$c->v === '1') ? 'TRUE' : 'FALSE';
+                } else {
+                    $txt = (string)($c->v ?? '');
+                }
+                $col = xlsxColIdx($ref);
+                if ($col < 0) $col = count($cur);
+                while (count($cur) <= $col) $cur[] = '';
+                $cur[$col] = trim($txt);
+            }
+            foreach ($cur as $v) {
+                if ($v !== '') { $rows[] = $cur; break; }
+            }
+        }
+        if (count($rows) > 0) {
+            $order[] = $m['name'];
+            $sheets[$m['name']] = $rows;
+        }
+    }
+    $zip->close();
+    @unlink($tmp);
+    if (count($order) === 0) {
+        throw bad('No readable worksheet rows found in Excel file');
+    }
+    return ['sheetNames' => $order, 'sheets' => $sheets];
+}

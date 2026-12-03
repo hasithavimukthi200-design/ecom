@@ -86,7 +86,7 @@ PAGES.orders = {
     const total = list.length, shown = list.slice(0, u.limit);
     const selN = Object.keys(u.sel).length;
     const chip = (k, label) => `<button class="chip ${u.status === k ? 'on' : ''}" data-st="${k}">${esc(label)}<span class="c">${counts[k] || 0}</span></button>`;
-    return `${pageBar(`<button class="btn pri" id="o-new">+ ${t('New order')}</button><button class="btn" id="o-imp">${t('Import from CSV')}</button><span class="sp"></span>
+    return `${pageBar(`<button class="btn pri" id="o-new">+ ${t('New order')}</button><button class="btn" id="o-imp">${t('Import from Excel / CSV')}</button><span class="sp"></span>
       <input id="o-q" placeholder="${esc(t('Search order, name, phone, waybill...'))}" value="${esc(u.q)}" style="min-width:260px">`)}
     <div class="chips" style="margin-bottom:12px">${chip('all', t('All'))}${STATUSES.map(s => chip(s, stLabel(s))).join('')}${chip('cancelled', stLabel('cancelled'))}${chip('returned', stLabel('returned'))}</div>
     ${pageBar(`<select id="o-ch"><option value="">${t('All channels')}</option>${chOpts(u.channel)}</select>
@@ -94,8 +94,8 @@ PAGES.orders = {
       <label class="muted small">${t('From')} <input type="date" id="o-from" value="${esc(u.from)}"></label><label class="muted small">${t('To')} <input type="date" id="o-to" value="${esc(u.to)}"></label>
       <button class="link" id="o-clr">${t('Clear filters')}</button><span class="sp"></span>
       ${selN ? `<span class="muted">${selN} ${t('selected')}</span><button class="btn sm" id="b-lab">${t('Print labels')}</button><button class="btn sm" id="b-slip">${t('Print packing slips')}</button><button class="btn sm" id="b-pack">${t('Mark as packed')}</button>` : ''}`)}
-    <div class="tw">${shown.length ? `<table><thead><tr><th><input type="checkbox" id="o-all"></th><th>${t('Order')}</th><th>${t('Date')}</th><th>${t('Customer')}</th><th>${t('Channel')}</th><th>${t('Courier')}</th><th class="num">${t('Total')}</th><th class="num">${t('Balance')}</th><th>${t('Status')}</th></tr></thead><tbody>
-      ${shown.map(o => { const k = KX[o.courierId], bal = orderBal(o), dig = isDigitalOrder(o); return `<tr class="click" data-open="${o.id}"><td data-stop><input type="checkbox" class="o-sel" data-id="${o.id}" ${u.sel[o.id] ? 'checked' : ''}></td><td><b>${esc(o.no)}</b>${dig ? ' <span class="badge b-new">⚡ Digital</span>' : ''}${o.channelRef ? `<div class="muted small">${esc(o.channelRef)}</div>` : ''}</td><td>${esc(o.date)}</td><td>${esc(o.cName)}<div class="muted small">${esc(o.cPhone)}${o.cCity ? ' · ' + esc(o.cCity) : ''}</div></td><td>${esc(chName(o.channel))}</td><td>${dig ? `<span class="badge b-new">💬 WhatsApp Link</span>` : k ? esc(k.name) : '<span class="muted">-</span>'}${o.waybill ? `<div class="muted small">${esc(o.waybill)}</div>` : ''}</td><td class="num">${money(o.total)}</td><td class="num">${o.cancelled ? '-' : bal > 0.005 ? `<span class="badge ${o.payMethod === 'cod' ? 'b-warn' : 'b-bad'}">${o.payMethod === 'cod' ? 'COD ' : ''}${money(bal)}</span>` : `<span class="badge b-ok">${t('Paid')}</span>`}</td><td>${stBadge(o.cancelled ? 'cancelled' : o.status)}</td></tr>`; }).join('')}</tbody></table>` : empty('No orders match.')}</div>
+    <div class="tw">${shown.length ? `<table><thead><tr><th><input type="checkbox" id="o-all"></th><th>${t('Order')}</th><th>${t('Date')}</th><th>${t('Customer')}</th><th>${t('Channel')}</th><th>${t('Courier')}</th><th class="num">${t('Total')}</th><th class="num">${t('Balance')}</th><th>${t('Status')}</th><th></th></tr></thead><tbody>
+      ${shown.map(o => { const k = KX[o.courierId], bal = orderBal(o), dig = isDigitalOrder(o); return `<tr class="click" data-open="${o.id}"><td data-stop><input type="checkbox" class="o-sel" data-id="${o.id}" ${u.sel[o.id] ? 'checked' : ''}></td><td><b>${esc(o.no)}</b>${dig ? ' <span class="badge b-new">⚡ Digital</span>' : ''}${o.channelRef ? `<div class="muted small">${esc(o.channelRef)}</div>` : ''}</td><td>${esc(o.date)}</td><td>${esc(o.cName)}<div class="muted small">${esc(o.cPhone)}${o.cCity ? ' · ' + esc(o.cCity) : ''}</div></td><td>${esc(chName(o.channel))}</td><td>${dig ? `<span class="badge b-new">💬 WhatsApp Link</span>` : k ? esc(k.name) : '<span class="muted">-</span>'}${o.waybill ? `<div class="muted small">${esc(o.waybill)}</div>` : ''}</td><td class="num">${money(o.total)}</td><td class="num">${o.cancelled ? '-' : bal > 0.005 ? `<span class="badge ${o.payMethod === 'cod' ? 'b-warn' : 'b-bad'}">${o.payMethod === 'cod' ? 'COD ' : ''}${money(bal)}</span>` : `<span class="badge b-ok">${t('Paid')}</span>`}</td><td>${stBadge(o.cancelled ? 'cancelled' : o.status)}</td><td class="num" data-stop>${o.cPhone && !o.cancelled ? `<button class="btn sm" data-qwa="${o.id}" title="${esc(t('Send status on WhatsApp'))}">💬</button>` : ''}</td></tr>`; }).join('')}</tbody></table>` : empty('No orders match.')}</div>
     ${total > shown.length ? `<div class="sp14 right"><span class="muted">${shown.length} / ${total}</span> <button class="btn" id="o-more">${t('Show more')}</button></div>` : ''}`;
   },
   mount(el) {
@@ -111,6 +111,7 @@ PAGES.orders = {
     $('#o-clr').onclick = () => { Object.assign(u, { status: 'all', channel: '', q: '', from: '', to: '', pay: '', limit: 150 }); rerender(); };
     const more = $('#o-more'); if (more) more.onclick = () => { u.limit += 300; rerender(); };
     $$('tr[data-open]', el).forEach(r => r.onclick = e => { if (e.target.closest('[data-stop]')) return; openOrder(+r.dataset.open); });
+    $$('[data-qwa]', el).forEach(b => b.onclick = () => sendWA(OX[b.dataset.qwa], 'auto'));
     $$('.o-sel', el).forEach(c => c.onchange = () => { if (c.checked) u.sel[c.dataset.id] = 1; else delete u.sel[c.dataset.id]; rerender(); });
     const all = $('#o-all'); if (all) all.onchange = () => { $$('.o-sel', el).forEach(c => { if (all.checked) u.sel[c.dataset.id] = 1; else delete u.sel[c.dataset.id]; }); rerender(); };
     const sel = () => Object.keys(u.sel).map(id => OX[id]).filter(Boolean);
@@ -200,7 +201,7 @@ function orderForm(editId, prefill) {
   const defCh = st.channel;
   const activePromos = (S.promotions || []).filter(p => p.active || (ex && ex.promoId === p.id));
   const showPromoBox = (S.settings.promoActive && activePromos.length > 0) || (ex && ex.promoId > 0);
-  const body = `<div class="grid" style="grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:18px" id="of">
+  const body = `<div class="grid" style="grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:16px" id="of">
   <div>
     <div class="card" style="box-shadow:none"><h2>${t('Customer')}</h2>
       <div class="fld pick"><label>${t('Find existing customer (name or phone)')}</label><input id="cq" placeholder="${esc(t('Type to search...'))}" autocomplete="off"><div class="pick-list" id="cl" hidden></div></div>
@@ -208,12 +209,16 @@ function orderForm(editId, prefill) {
       <div class="row">${fld('Name', `<input name="cName" value="${esc(ex ? ex.cName : (pf ? pf.cName || '' : ''))}">`)}${fld('Phone', `<input name="cPhone" value="${esc(ex ? ex.cPhone : (pf ? pf.cPhone || '' : ''))}" inputmode="tel">`)}</div>
       <div class="row">${fld('Address', `<input name="cAddress" value="${esc(ex ? ex.cAddress : (pf ? pf.cAddress || '' : ''))}">`)}${fld('City', `<input name="cCity" value="${esc(ex ? ex.cCity : (pf ? pf.cCity || '' : ''))}">`)}</div>
     </div>
-    <div class="card sp14" style="box-shadow:none"><h2>${t('Items')}</h2>
-      <div class="fld pick"><label>${t('Add item (name, SKU or scan barcode)')}</label><input id="iq" placeholder="${esc(t('Type or scan...'))}" autocomplete="off"><div class="pick-list" id="il" hidden></div></div>
-      <div id="lines"></div></div>
+    <div class="card sp14" style="box-shadow:none">
+      <div class="flex wrap" style="margin-bottom:8px"><h2 style="margin:0">${t('Inventory items')}</h2><span class="sp"></span>${can('stock') ? `<button type="button" class="btn sm" id="o-addp">+ ${t('New product')}</button>` : ''}</div>
+      <div class="fld pick"><input id="iq" placeholder="${esc(t('Search item, SKU or scan barcode...'))}" autocomplete="off"><div class="pick-list" id="il" hidden></div></div>
+      <div class="pos-cat" id="pos-cat"></div>
+      <div class="pos-grid" id="pos-grid"></div>
+    </div>
   </div>
   <div>
-    <div class="card" style="box-shadow:none"><div class="row">${fld('Date', `<input type="date" name="date" value="${esc(ex ? ex.date : today())}">`)}${fld('Channel', `<select name="channel">${chOpts(defCh)}</select>`)}</div>
+    <div class="card" style="box-shadow:none"><h2>${t('Cart')}</h2><div id="lines"></div></div>
+    <div class="card sp14" style="box-shadow:none"><div class="row">${fld('Date', `<input type="date" name="date" value="${esc(ex ? ex.date : today())}">`)}${fld('Channel', `<select name="channel">${chOpts(defCh)}</select>`)}</div>
       <div class="row">${fld('Channel order ref (optional)', `<input name="channelRef" value="${esc(ex ? ex.channelRef : (pf ? pf.channelRef || '' : ''))}">`)}${fld('Ship from', `<select name="locId">${locOpts(defLoc)}</select>`)}</div></div>
     <div class="card sp14" style="box-shadow:none">
       ${showPromoBox ? `<div class="promo-box"><div class="lbl" style="color:var(--ok);margin-bottom:4px">🎉 ${esc(S.settings.promoTitle || t('Promotion Active'))}</div>
@@ -230,7 +235,7 @@ function orderForm(editId, prefill) {
       ${fld('Notes', `<textarea name="notes" rows="2">${esc(ex ? ex.notes : (pf ? pf.notes || '' : ''))}</textarea>`)}</div>
   </div></div><div class="err-t" id="oerr"></div>`;
   const m = modal({
-    title: ex ? `${t('Edit order')} ${esc(ex.no)}` : (pf ? t('New order from Live Inbox') : t('New order')), size: 'wide', body,
+    title: ex ? `${t('Edit order')} ${esc(ex.no)}` : (pf ? t('New order from Live Inbox') : t('New order')), size: 'pos-wide', body,
     foot: `<button class="btn" data-c>${t('Cancel')}</button><button class="btn pri" data-s>${t('Save order')}</button>${ex ? '' : `<button class="btn pri" data-sp="invoice">${t('Save & print invoice')}</button><button class="btn pri" data-sp="receipt">${t('Save & print receipt')}</button>`}`
   });
   const q = m.q, F = n => m.q(`[name=${n}]`);
@@ -269,10 +274,38 @@ function orderForm(editId, prefill) {
     if (c && c.id !== st.customerId) { if (!F('cName').value.trim() || confirm(t('A customer with this phone exists: ') + c.name + '. ' + t('Use that customer?'))) pickCustomer(c); }
   };
 
-  // --- items
-  const iq = q('#iq'), il = q('#il');
-  let hits = [];
+  // --- items + visual POS inventory grid
+  const iq = q('#iq'), il = q('#il'), posGrid = q('#pos-grid'), posCatEl = q('#pos-cat');
+  let hits = [], posCat = '';
+  function drawPOS() {
+    const loc = locId(), qv = iq.value.trim().toLowerCase();
+    const cats = [...new Set(S.products.filter(p => p.active && p.category).map(p => p.category))].sort();
+    posCatEl.innerHTML = `<button type="button" class="chip ${posCat === '' ? 'on' : ''}" data-pcat="">${t('All')}</button>` + cats.map(c => `<button type="button" class="chip ${posCat === c ? 'on' : ''}" data-pcat="${esc(c)}">${esc(c)}</button>`).join('');
+    $$('[data-pcat]', posCatEl).forEach(b => b.onclick = () => { posCat = b.dataset.pcat; drawPOS(); });
+    const cards = [];
+    for (const p of S.products) {
+      if (!p.active) continue;
+      if (posCat && p.category !== posCat) continue;
+      for (const vv of p.variants) {
+        if (qv && !`${p.name} ${vv.attrs} ${vv.sku} ${vv.barcode} ${p.category}`.toLowerCase().includes(qv)) continue;
+        cards.push({ p, v: vv, a: availableAt(vv.id, loc) });
+        if (cards.length >= 60) break;
+      }
+      if (cards.length >= 60) break;
+    }
+    posGrid.innerHTML = cards.length ? cards.map((x, idx) => `<button type="button" class="pos-item ${x.a <= 0 ? 'oos' : ''}" data-pc="${idx}">
+      <div class="pos-thumb">${x.p.image ? `<img src="${esc(x.p.image)}" alt="">` : (x.p.kind === 'digital' ? '⚡' : x.p.kind === 'service' ? '🛠' : '📦')}</div>
+      <div class="small" style="font-weight:700;line-height:1.2">${esc(x.p.name)}${x.v.attrs ? ` <span class="muted" style="font-weight:400">${esc(x.v.attrs)}</span>` : ''}</div>
+      <div class="muted" style="font-size:11px">${esc(x.v.sku)}</div>
+      <div class="flex" style="justify-content:space-between;margin-top:auto;width:100%"><b style="font-size:12.5px">${money(x.v.price)}</b><span class="badge ${x.a === Infinity ? 'b-new' : x.a <= 0 ? 'b-bad' : 'b-ok'}" style="font-size:10.5px;padding:0 6px">${x.a === Infinity ? (x.p.kind === 'digital' ? '⚡' : '∞') : x.a}</span></div>
+    </button>`).join('') : `<div class="muted small" style="grid-column:1/-1;padding:16px;text-align:center">${t('No items in inventory. Click "+ New product" to add items.')}</div>`;
+    $$('[data-pc]', posGrid).forEach(b => b.onclick = () => addItem(cards[+b.dataset.pc]));
+  }
+  const addpBtn = q('#o-addp');
+  if (addpBtn) addpBtn.onclick = () => productForm(0, () => { drawPOS(); });
+
   const searchItems = () => {
+    drawPOS();
     const v = iq.value.trim().toLowerCase(); if (!v) { il.hidden = true; hits = []; return; }
     hits = [];
     for (const p of S.products) {
@@ -291,7 +324,7 @@ function orderForm(editId, prefill) {
     if (!h) return;
     const ex1 = st.lines.find(l => l.variantId === h.v.id);
     if (ex1) ex1.qty++; else st.lines.push({ variantId: h.v.id, qty: 1, price: h.v.price, discount: 0, warranty: h.p.warrantyMonths });
-    iq.value = ''; il.hidden = true; hits = []; draw(); iq.focus();
+    iq.value = ''; il.hidden = true; hits = []; drawPOS(); draw(); iq.focus();
   }
   iq.oninput = searchItems;
   iq.onkeydown = e => {
@@ -302,6 +335,7 @@ function orderForm(editId, prefill) {
       addItem(exact || hits[0]);
     }
   };
+  drawPOS();
 
   // --- drawing lines + summary
   function readHeader() {
@@ -344,7 +378,7 @@ function orderForm(editId, prefill) {
     if (!bestId) { toast(t('No active promotion matches this cart yet'), true); return; }
     F('promoId').value = bestId; draw(); toast(t('Best promotion applied!'));
   };
-  F('locId').onchange = draw;
+  F('locId').onchange = () => { drawPOS(); draw(); };
   if (!ex) {
     F('paid').oninput = () => { st.autoPaid = false; };
     F('payMethod').onchange = () => { st.autoPaid = true; draw(); };
@@ -422,7 +456,7 @@ function openOrder(id) {
       ${o.cancelled && adm ? `<button class="btn" id="a-reopen">${t('Reopen')}</button>` : ''}
       ${adm ? `<button class="btn bad" id="a-del">${t('Delete')}</button>` : ''}</div></div>
     <div class="card sp14" style="box-shadow:none"><h2>${t('Print')}</h2><div class="flex wrap"><button class="btn sm" data-p="invoice">${t('Invoice (A4)')}</button><button class="btn sm" data-p="receipt">${t('Receipt')}</button>${!dig ? `<button class="btn sm" data-p="slip">${t('Packing slip')}</button><button class="btn sm" data-p="label">${t('Courier label')}</button>` : ''}</div>
-      <h2 class="sp14">WhatsApp</h2><div class="flex wrap">${dItems.length ? `<button class="btn sm pri" id="a-wal2">💬 ${t('Send digital link')}</button>` : ''}<button class="btn sm" data-wa="confirm">${t('Order confirmation')}</button>${!dig ? `<button class="btn sm" data-wa="shipped">${t('Shipped / tracking')}</button>` : ''}</div></div>
+      <h2 class="sp14">WhatsApp</h2><div class="flex wrap">${dItems.length ? `<button class="btn sm pri" id="a-wal2">💬 ${t('Send digital link')}</button>` : `<button class="btn sm pri" data-wa="auto">💬 ${t('Send status update')} (${esc(stLabel(st))})</button>`}<button class="btn sm" data-wa="confirm">${t('Confirmed')}</button>${!dig ? `<button class="btn sm" data-wa="packed">${t('Packed')}</button><button class="btn sm" data-wa="shipped">${t('Shipped / tracking')}</button>` : ''}<button class="btn sm" data-wa="delivered">${t('Delivered')}</button></div></div>
     <div class="card sp14" style="box-shadow:none"><h2>${t('History')}</h2><div class="tl">${o.history.slice().reverse().map(h => `<div><b>${esc(stLabel(h.status))}</b> <span class="muted small">${esc(h.at)} · ${esc(h.by)}</span>${h.note ? `<div class="small">${esc(h.note)}</div>` : ''}</div>`).join('')}</div>
       ${o.payments.length ? `<h2 class="sp14">${t('Payments')}</h2>${o.payments.map(p => `<div class="small"><b>${money(p.amount)}</b> ${esc(payLabel(p.method))} <span class="muted">${esc(p.date)} ${esc(p.note)}</span></div>`).join('')}` : ''}</div>
   </div></div>`;
@@ -500,9 +534,9 @@ function paymentDlg(o, onDone) {
 // ====== CSV import ======
 function importOrdersDlg() {
   const m = modal({
-    title: t('Import orders from CSV'), size: 'mid',
-    body: `<p class="hint">${t('Export orders from your website (WooCommerce, Shopify, etc.) as CSV, then pick it here. Items are matched by SKU, so your products must exist first.')} <button class="link" id="tpl">${t('Download a template')}</button></p>
-    <input type="file" id="f" accept=".csv,text/csv"><div id="map" class="sp14"></div><div id="res"></div>`,
+    title: t('Import orders from Excel / CSV'), size: 'mid',
+    body: `<p class="hint">${t('Export orders from your website (WooCommerce, Shopify, etc.) as Excel (.xlsx) or CSV, then pick it here. Items are matched by SKU, so your products must exist first.')} <button class="link" id="tpl">${t('Download a template')}</button></p>
+    <input type="file" id="f" accept=".xlsx,.xlsm,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"><div id="map" class="sp14"></div><div id="res"></div>`,
     foot: `<button class="btn" data-c>${t('Close')}</button><button class="btn pri" data-ok disabled>${t('Import')}</button>`
   });
   m.q('[data-c]').onclick = m.close;
@@ -511,8 +545,10 @@ function importOrdersDlg() {
   const FIELDS = [['ref', 'Order ID / number', /order|^id$|number|ref/i], ['date', 'Date', /date/i], ['name', 'Customer name', /name|customer/i], ['phone', 'Phone', /phone|mobile|tel/i], ['address', 'Address', /address|street/i], ['city', 'City', /city|town/i], ['sku', 'SKU', /sku|code/i], ['qty', 'Quantity', /qty|quantity/i], ['price', 'Unit price', /price/i], ['ship', 'Shipping', /ship/i], ['pay', 'Payment method', /pay/i]];
   m.q('#f').onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
-    const all = parseCSV(await f.text()); if (all.length < 2) { toast(t('The file is empty'), true); return; }
-    hdr = all[0].map(x => x.trim()); rows = all.slice(1);
+    let all = [];
+    try { const sh = await readSpreadsheetFile(f); all = (sh[0] || {}).rows || []; } catch (err) { toast(err.message, true); return; }
+    if (all.length < 2) { toast(t('The file is empty'), true); return; }
+    hdr = all[0].map(x => String(x || '').trim()); rows = all.slice(1);
     m.q('#map').innerHTML = `<div class="row">${FIELDS.map(([k, l, re]) => { const g = hdr.findIndex(h => re.test(h)); return fld(l, `<select data-f="${k}"><option value="">-</option>${hdr.map((h, i) => `<option value="${i}" ${i === g ? 'selected' : ''}>${esc(h)}</option>`).join('')}</select>`); }).join('')}</div>
     <div class="row">${fld('Channel', `<select id="ich">${chOpts('website')}</select>`)}${fld('Ship from', `<select id="iloc">${locOpts()}</select>`)}${fld('Default payment', `<select id="ipay">${['cod', 'cash', 'card', 'bank', 'online'].map(x => `<option value="${x}">${esc(payLabel(x))}</option>`).join('')}</select>`)}${fld('Status', `<select id="ist">${STATUSES.map(s => `<option value="${s}">${esc(stLabel(s))}</option>`).join('')}</select>`)}</div><div class="hint">${rows.length} ${t('rows found')}</div>`;
     m.q('[data-ok]').disabled = false;

@@ -17,32 +17,34 @@ PAGES.products = {
       return true;
     }).sort((a, b) => a.name.localeCompare(b.name));
     const adm = can('stock'), sc = seeCost();
-    return `${pageBar(`${adm ? `<button class="btn pri" id="p-new">+ ${t('New product')}</button>` : ''}<span class="sp"></span>
+    return `${pageBar(`${adm ? `<button class="btn pri" id="p-new">+ ${t('New product')}</button><button class="btn" id="p-imp">📥 ${t('Import from Excel / CSV')}</button>` : ''}<span class="sp"></span>
       <select id="p-cat"><option value="">${t('All categories')}</option>${cats.map(c => `<option ${u.cat === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
       <select id="p-kind"><option value="">${t('All types')}</option>${[['physical', 'Physical'], ['digital', 'Digital'], ['service', 'Service']].map(([k, l]) => `<option value="${k}" ${u.kind === k ? 'selected' : ''}>${t(l)}</option>`).join('')}</select>
       <select id="p-show">${[['active', 'Active'], ['inactive', 'Inactive'], ['all', 'All']].map(([k, l]) => `<option value="${k}" ${u.show === k ? 'selected' : ''}>${t(l)}</option>`).join('')}</select>
       <input id="p-q" placeholder="${esc(t('Search name, SKU, barcode...'))}" value="${esc(u.q)}" style="min-width:240px">`)}
     <div class="tw">${list.length ? `<table><thead><tr><th>${t('Product')}</th><th>${t('Category')}</th><th>${t('Type')}</th><th>${t('Variants / SKU')}</th><th class="num">${t('Price')}</th>${sc ? `<th class="num">${t('Cost')}</th>` : ''}<th class="num">${t('Stock')}</th><th>${t('Warranty')}</th></tr></thead><tbody>
-    ${list.map(p => { const ps = p.variants.map(v => v.price), mn = Math.min(...ps), mx = Math.max(...ps), st = prodStock(p), cs = p.variants.map(v => v.cost); const hasLink = !!(p.digitalLink || p.variants.some(v => v.digitalLink)); return `<tr class="click" data-id="${p.id}"><td><b>${esc(p.name)}</b>${p.isBundle ? ' <span class="tag">bundle</span>' : ''}${p.kind === 'digital' && hasLink ? ' <span class="badge b-new">⚡ Link</span>' : ''}${p.active ? '' : ' <span class="badge b-bad">inactive</span>'}</td><td>${esc(p.category)}</td><td>${t({ physical: 'Physical', digital: 'Digital', service: 'Service' }[p.kind])}</td><td>${p.variants.length > 1 ? p.variants.length + ' ' + t('variants') : esc(p.variants[0].sku)}<div class="muted small">${esc(p.variants.slice(0, 3).map(v => v.attrs).filter(Boolean).join(', '))}${p.variants.length > 3 ? '…' : ''}</div></td><td class="num">${mn === mx ? money(mn) : money(mn) + ' - ' + money(mx)}</td>${sc ? `<td class="num">${money(Math.min(...cs))}${Math.min(...cs) !== Math.max(...cs) ? '+' : ''}</td>` : ''}<td class="num">${st === null ? '-' : `<span class="badge ${st <= 0 ? 'b-bad' : 'b-ok'}">${st}</span>`}</td><td>${p.warrantyMonths ? p.warrantyMonths + ' ' + t('months') : '-'}</td></tr>`; }).join('')}</tbody></table>` : empty('No products yet.')}</div>`;
+    ${list.map(p => { const ps = p.variants.map(v => v.price), mn = Math.min(...ps), mx = Math.max(...ps), st = prodStock(p), cs = p.variants.map(v => v.cost); const hasLink = !!(p.digitalLink || p.variants.some(v => v.digitalLink)); const thumb = p.image ? `<img class="prod-ico" src="${esc(p.image)}" alt="">` : `<span class="prod-ico">${p.kind === 'digital' ? '⚡' : p.kind === 'service' ? '🛠' : '📦'}</span>`; return `<tr class="click" data-id="${p.id}"><td><div class="flex" style="gap:8px">${thumb}<div><b>${esc(p.name)}</b>${p.isBundle ? ' <span class="tag">bundle</span>' : ''}${p.kind === 'digital' && hasLink ? ' <span class="badge b-new">⚡ Link</span>' : ''}${p.active ? '' : ' <span class="badge b-bad">inactive</span>'}</div></div></td><td>${esc(p.category)}</td><td>${t({ physical: 'Physical', digital: 'Digital', service: 'Service' }[p.kind])}</td><td>${p.variants.length > 1 ? p.variants.length + ' ' + t('variants') : esc(p.variants[0].sku)}<div class="muted small">${esc(p.variants.slice(0, 3).map(v => v.attrs).filter(Boolean).join(', '))}${p.variants.length > 3 ? '…' : ''}</div></td><td class="num">${mn === mx ? money(mn) : money(mn) + ' - ' + money(mx)}</td>${sc ? `<td class="num">${money(Math.min(...cs))}${Math.min(...cs) !== Math.max(...cs) ? '+' : ''}</td>` : ''}<td class="num">${st === null ? '-' : `<span class="badge ${st <= 0 ? 'b-bad' : 'b-ok'}">${st}</span>`}</td><td>${p.warrantyMonths ? p.warrantyMonths + ' ' + t('months') : '-'}</td></tr>`; }).join('')}</tbody></table>` : empty('No products yet.')}</div>`;
   },
   mount(el) {
     const u = UI.products, rr = () => render();
     const n = $('#p-new'); if (n) n.onclick = () => productForm();
+    const imp = $('#p-imp'); if (imp) imp.onclick = () => importProductsDlg();
     const q = $('#p-q'); q.oninput = () => { u.q = q.value; const p = q.selectionStart; rr(); const x = $('#p-q'); x.focus(); x.setSelectionRange(p, p); };
     $('#p-cat').onchange = e => { u.cat = e.target.value; rr(); }; $('#p-kind').onchange = e => { u.kind = e.target.value; rr(); }; $('#p-show').onchange = e => { u.show = e.target.value; rr(); };
     $$('tr[data-id]', el).forEach(r => r.onclick = () => productForm(+r.dataset.id));
   }
 };
 
-function productForm(id) {
+function productForm(id, onSaved) {
   const adm = can('stock'), ex = id ? S.products.find(p => p.id === id) : null;
-  const p = ex ? JSON.parse(JSON.stringify(ex)) : { id: 0, name: '', category: '', kind: 'physical', unit: '', warrantyMonths: S.settings.warrantyMonths || 0, active: true, isBundle: false, bundle: [], digitalLink: '', digitalNote: '', variants: [{ id: 0, sku: '', barcode: '', attrs: '', price: 0, cost: 0, reorder: 0, digitalLink: '' }], notes: '' };
+  const p = ex ? JSON.parse(JSON.stringify(ex)) : { id: 0, name: '', category: '', kind: 'physical', unit: '', warrantyMonths: S.settings.warrantyMonths || 0, active: true, isBundle: false, bundle: [], image: '', digitalLink: '', digitalNote: '', variants: [{ id: 0, sku: '', barcode: '', attrs: '', price: 0, cost: 0, reorder: 0, digitalLink: '' }], notes: '' };
   const cats = [...new Set(S.products.map(x => x.category).filter(Boolean))];
   const ro = adm ? '' : 'disabled';
   const m = modal({
     title: ex ? esc(p.name) : t('New product'), size: 'mid',
     body: `<div class="row">${fld('Product name', `<input name="name" value="${esc(p.name)}" ${ro}>`)}${fld('Category', `<input name="category" list="catl" value="${esc(p.category)}" ${ro}><datalist id="catl">${cats.map(c => `<option value="${esc(c)}">`).join('')}</datalist>`)}</div>
     <div class="row">${fld('Type', `<select name="kind" ${ro}>${[['physical', 'Physical'], ['digital', 'Digital'], ['service', 'Service']].map(([k, l]) => `<option value="${k}" ${p.kind === k ? 'selected' : ''}>${t(l)}</option>`).join('')}</select>`)}${fld('Warranty (months)', `<input name="warrantyMonths" type="number" min="0" step="1" value="${p.warrantyMonths}" ${ro}>`)}</div>
+    <div class="fld"><label>${t('Product image')}</label><div class="flex wrap" id="imgbox">${p.image ? `<img id="imgprev" src="${esc(p.image)}" style="height:56px;width:56px;object-fit:cover;border-radius:8px;border:1px solid var(--line)">` : '<span class="muted small" id="imgprev">' + t('No image') + '</span>'}${adm ? `<input type="file" id="pimg" accept="image/*" style="width:auto"><button type="button" class="link" id="pimg-x">${t('Remove')}</button>` : ''}</div></div>
     <div class="flex wrap"><label class="chk"><input type="checkbox" name="active" ${p.active ? 'checked' : ''} ${ro}> ${t('Active (can be sold)')}</label><label class="chk"><input type="checkbox" name="isBundle" ${p.isBundle ? 'checked' : ''} ${ro}> ${t('Bundle / combo pack (made of other items)')}</label></div>
     <div id="digibox"></div>
     <div id="bund"></div>
@@ -51,6 +53,21 @@ function productForm(id) {
     foot: `${ex && adm ? `<button class="btn bad" data-del style="margin-right:auto">${t('Delete')}</button>` : ''}<button class="btn" data-c>${t('Close')}</button>${adm ? `<button class="btn pri" data-ok>${t('Save')}</button>` : ''}`
   });
   m.q('[data-c]').onclick = m.close;
+  const pimg = m.q('#pimg');
+  if (pimg) pimg.onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try {
+      p.image = await compressImage(f, 340);
+      const pv = m.q('#imgprev');
+      if (pv) { const img = document.createElement('img'); img.id = 'imgprev'; img.src = p.image; img.style.cssText = 'height:56px;width:56px;object-fit:cover;border-radius:8px;border:1px solid var(--line)'; pv.replaceWith(img); }
+    } catch (err) { toast(err.message, true); }
+  };
+  const pimx = m.q('#pimg-x');
+  if (pimx) pimx.onclick = () => {
+    p.image = '';
+    const pv = m.q('#imgprev'); if (pv) { const sp = document.createElement('span'); sp.id = 'imgprev'; sp.className = 'muted small'; sp.textContent = t('No image'); pv.replaceWith(sp); }
+    if (pimg) pimg.value = '';
+  };
   const hdr = () => { const v = fv(m.el); p.name = v.name; p.category = v.category; p.kind = v.kind; p.warrantyMonths = Math.max(0, Math.floor(num(v.warrantyMonths))); p.active = v.active; p.isBundle = v.isBundle; if (v.digitalLink !== undefined) p.digitalLink = v.digitalLink; if (v.digitalNote !== undefined) p.digitalNote = v.digitalNote; p.notes = v.notes; };
   function drawDigital() {
     const db = m.q('#digibox');
@@ -95,12 +112,88 @@ function productForm(id) {
     hdr();
     if (p.isBundle) p.variants.forEach(v => { v.attrs = ''; });
     else if (p.variants.length > 1 && p.variants.some(v => !v.attrs)) { m.q('#perr').textContent = t('Give every variant a name (e.g. Red / M)'); return; }
-    try { await api('POST', '/api/products', p); m.close(); await reload(); toast(t('Product saved')); } catch (e) { m.q('#perr').textContent = e.message; }
+    try {
+      const r = await api('POST', '/api/products', p);
+      m.close();
+      if (onSaved) { S = await api('GET', '/api/state'); index(); onSaved(r.id); toast(t('Product saved')); }
+      else { await reload(); toast(t('Product saved')); }
+    } catch (e) { m.q('#perr').textContent = e.message; }
   };
   const del = m.q('[data-del]');
   if (del) del.onclick = async () => {
     if (!(await confirmBox(t('Delete this product? If it has order history it will just be switched off.')))) return;
     const r = await act(() => api('POST', '/api/products/delete', { id: p.id })); if (r) { m.close(); await reload(); toast(r.deactivated ? t('Product has history - switched to inactive') : t('Deleted')); }
+  };
+}
+
+function importProductsDlg() {
+  const m = modal({
+    title: t('Import products from Excel / CSV'), size: 'mid',
+    body: `<p class="hint">${t('Upload an Excel (.xlsx) or CSV file with your products, variants, prices and opening stock. Existing SKUs are updated cleanly.')}
+      <a class="link" href="/api/products/template.xlsx" target="_blank">${t('Download Excel template (.xlsx)')}</a> · <button class="link" type="button" id="ptpl">${t('CSV template')}</button></p>
+    <input type="file" id="pf" accept=".xlsx,.xlsm,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+    <div id="psheet" class="sp8"></div><div id="pmap" class="sp14"></div><div id="pres"></div>`,
+    foot: `<button class="btn" data-c>${t('Close')}</button><button class="btn pri" data-ok disabled>${t('Import')}</button>`
+  });
+  m.q('[data-c]').onclick = m.close;
+  m.q('#ptpl').onclick = () => downloadCSV('products-template.csv', [['Product', 'Category', 'Type', 'Variant', 'SKU', 'Barcode', 'Price', 'Cost', 'Qty', 'Reorder level', 'Warranty (months)', 'Digital Link'], ['Cotton T-Shirt', 'Apparel', 'physical', 'Blue / M', 'TSH-BLU-M', '890100001', '2200', '1200', '25', '5', '0', '']]);
+  let sheets = [], hdr = [], rows = [];
+  const FIELDS = [
+    ['name', 'Product name', /^product|item|^name$|title/i],
+    ['category', 'Category', /cat|group/i],
+    ['kind', 'Type (physical/digital/service)', /^type$|kind/i],
+    ['variant', 'Variant / size / colour', /var|attr|size|col/i],
+    ['sku', 'SKU / code', /sku|code/i],
+    ['barcode', 'Barcode', /bar/i],
+    ['price', 'Selling price', /price|sell|mrp|rate/i],
+    ['cost', 'Unit cost', /cost|buy|purch/i],
+    ['qty', 'Opening stock qty', /qty|stock|quant/i],
+    ['reorder', 'Reorder level', /reord|min/i],
+    ['warranty', 'Warranty (months)', /warr/i],
+    ['digitalLink', 'Digital link (optional)', /link|url|download/i]
+  ];
+  const drawMap = (sheetIdx) => {
+    const all = (sheets[sheetIdx] || {}).rows || [];
+    if (all.length < 2) { m.q('#pmap').innerHTML = `<div class="err-t">${t('The file is empty')}</div>`; m.q('[data-ok]').disabled = true; return; }
+    hdr = all[0].map(x => String(x || '').trim()); rows = all.slice(1);
+    m.q('#pmap').innerHTML = `<div class="row">${FIELDS.map(([k, l, re]) => { const g = hdr.findIndex(h => re.test(h)); return fld(l, `<select data-f="${k}"><option value="">-</option>${hdr.map((h, i) => `<option value="${i}" ${i === g ? 'selected' : ''}>${esc(h)}</option>`).join('')}</select>`); }).join('')}</div>
+    <div class="row">${fld('Add opening stock into location', `<select id="ploc">${locOpts()}</select>`)}</div><div class="hint">${rows.length} ${t('rows found')}</div>`;
+    m.q('[data-ok]').disabled = false;
+  };
+  m.q('#pf').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try {
+      sheets = await readSpreadsheetFile(f);
+      if (sheets.length > 1) {
+        m.q('#psheet').innerHTML = fld('Excel sheet', `<select id="psh">${sheets.map((s, i) => `<option value="${i}">${esc(s.name)} (${s.rows.length - 1})</option>`).join('')}</select>`);
+        m.q('#psh').onchange = ev => drawMap(+ev.target.value);
+      } else m.q('#psheet').innerHTML = '';
+      drawMap(0);
+    } catch (err) { toast(err.message, true); }
+  };
+  m.q('[data-ok]').onclick = async () => {
+    const col = {}; $$('[data-f]', m.el).forEach(s => col[s.dataset.f] = s.value === '' ? -1 : +s.value);
+    if (col.name < 0 && col.sku < 0) { toast(t('Map at least the Product name or SKU column'), true); return; }
+    const g = (r, k) => col[k] >= 0 ? String(r[col[k]] || '').trim() : '';
+    const list = rows.map((r, i) => ({
+      row: i + 2, name: g(r, 'name'), category: g(r, 'category'), kind: g(r, 'kind'), variant: g(r, 'variant'),
+      sku: g(r, 'sku'), barcode: g(r, 'barcode'), price: num(g(r, 'price')), cost: num(g(r, 'cost')),
+      qty: Math.max(0, Math.floor(num(g(r, 'qty')))), reorder: Math.max(0, Math.floor(num(g(r, 'reorder')))),
+      warrantyMonths: Math.max(0, Math.floor(num(g(r, 'warranty')))), digitalLink: g(r, 'digitalLink')
+    })).filter(x => x.name || x.sku);
+    m.q('[data-ok]').disabled = true;
+    try {
+      let created = 0, updated = 0, stockAdded = 0, errs = [];
+      const locId = +m.q('#ploc').value;
+      for (let i = 0; i < list.length; i += 100) {
+        const res = await api('POST', '/api/products/import', { locId, products: list.slice(i, i + 100) });
+        created += res.created || 0; updated += res.updated || 0; stockAdded += res.stockAdded || 0;
+        errs = errs.concat(res.errors || []);
+      }
+      await reload();
+      m.q('#pres').innerHTML = `<div class="card sp14" style="box-shadow:none"><b>${created} ${t('new products')}, ${updated} ${t('updated')}, ${stockAdded} ${t('stock units added')}</b>${errs.length ? `<div class="err-t">${errs.length} ${t('problems')}:</div><div class="small" style="max-height:160px;overflow:auto">${errs.map(e => `Row ${esc(e.row)} ${esc(e.name || '')}: ${esc(e.error)}`).join('<br>')}</div>` : ''}</div>`;
+      toast(t('Import finished'));
+    } catch (err) { toast(err.message, true); m.q('[data-ok]').disabled = false; }
   };
 }
 

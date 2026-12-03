@@ -12,7 +12,7 @@ async function bootLogin() {
     <form id="lf">${setup ? fld('Business name', '<input name="business" placeholder="My Online Store">') + fld('Your name', '<input name="name">') : ''}
       ${fld('Username', '<input name="login" autocomplete="username" required>')}${fld('Password', '<input name="password" type="password" autocomplete="current-password" required>')}
       <div class="err-t" id="le"></div><button class="btn pri" style="width:100%;padding:10px">${setup ? t('Create account') : t('Sign in')}</button></form>
-    <div class="seg" style="margin:14px auto 0;display:flex;justify-content:center;width:max-content"><button data-l="en" class="${LANG === 'en' ? 'on' : ''}">EN</button><button data-l="si" class="${LANG === 'si' ? 'on' : ''}">සිං</button></div></div></div>`;
+    <div class="seg" style="margin:14px auto 0;display:flex;justify-content:center;width:max-content"><button data-l="en" class="${LANG === 'en' ? 'on' : ''}">EN</button><button data-l="si" class="${LANG === 'si' ? 'on' : ''}">සිං</button><button data-l="ta" class="${LANG === 'ta' ? 'on' : ''}">தமிழ்</button></div></div></div>`;
   $$('.seg button').forEach(x => x.onclick = () => { LANG = x.dataset.l; try { localStorage.setItem('lse_lang', LANG); } catch (e) {} bootLogin(); });
   $('#lf').onsubmit = async e => {
     e.preventDefault();
@@ -29,7 +29,7 @@ async function bootLogin() {
 }
 
 (async function init() {
-  document.documentElement.lang = LANG === 'si' ? 'si' : 'en';
+  document.documentElement.lang = (LANG === 'si' || LANG === 'ta') ? LANG : 'en';
   if (typeof applyTheme === 'function') applyTheme(THEME);
   try { S = await api('GET', '/api/state'); index(); if (!localStorage.getItem('lse_theme') && S.settings.theme) applyTheme(S.settings.theme); render(); } catch (e) { bootLogin(); }
 })();

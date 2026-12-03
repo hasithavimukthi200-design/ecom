@@ -5,6 +5,9 @@ import (
 	"bytes"
 	"encoding/xml"
 	"fmt"
+	"io"
+	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -271,4 +274,253 @@ func (s *Store) workbook() ([]byte, error) {
 		ex = append(ex, []any{e.No, e.Date, e.Category, e.Amount, e.Method, e.Payee, e.Ref, e.Note})
 	}
 	return buildXlsx([]Sheet{{"Orders", ord}, {"Order Lines", lines}, {"Products", prod}, {"Stock", stock}, {"Customers", cust}, {"Couriers", cs}, {"COD Remittances", rm}, {"Returns", rt}, {"Ad Spend", ad}, {"Discount Codes", dc}, {"Promotions", pm}, {"Social Inbox", si}, {"Suppliers", sup}, {"Purchase Orders", po}, {"Stock In (GRN)", pu}, {"Supplier Payments", sp}, {"Purchase Returns", pr}, {"Expenses", ex}, {"Stock Movements", mv}})
+}
+
+func productsTemplateXlsx() ([]byte, error) {
+	rows := [][]any{
+		{"Product", "Category", "Type", "Variant", "SKU", "Barcode", "Price", "Cost", "Qty", "Reorder level", "Warranty (months)", "Digital Link"},
+		{"Cotton T-Shirt", "Apparel", "physical", "Blue / M", "TSH-BLU-M", "890100001", 2200, 1200, 25, 5, 0, ""},
+		{"Cotton T-Shirt", "Apparel", "physical", "Blue / L", "TSH-BLU-L", "890100002", 2200, 1200, 18, 5, 0, ""},
+		{"POS Excel Course", "Digital", "digital", "", "DIG-EXCEL-01", "", 1500, 0, 0, 0, 0, "https://drive.google.com/example"},
+	}
+	return buildXlsx([]Sheet{{"Products", rows}})
+}
+
+func colIndexFromRef(ref string) int {
+	col := 0
+	for i := 0; i < len(ref); i++ {
+		c := ref[i]
+		if c >= 'a' && c <= 'z' {
+			c -= 32
+		}
+		if c < 'A' || c > 'Z' {
+			break
+		}
+		col = col*26 + int(c-'A'+1)
+	}
+	return col - 1
+}
+
+func readZipFile(zf *zip.File) ([]byte, error) {
+	rc, err := zf.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer rc.Close()
+	return io.ReadAll(io.LimitReader(rc, 20<<20))
+}
+
+func parseXlsxSheets(b []byte) ([]string, map[string][][]string, error) {
+	zr, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
+	if err != nil {
+		return nil, nil, bad("Not a valid .xlsx Excel file")
+	}
+	files := map[string]*zip.File{}
+	for _, f := range zr.File {
+		files[strings.TrimPrefix(strings.ReplaceAll(f.Name, "\\", "/"), "/")] = f
+	}
+	// Shared strings
+	var shared []string
+	if sf := files["xl/sharedStrings.xml"]; sf != nil {
+		if sb, err := readZipFile(sf); err == nil {
+			dec := xml.NewDecoder(bytes.NewReader(sb))
+			var inSI, inT bool
+			var cur strings.Builder
+			for {
+				tok, err := dec.Token()
+				if err != nil {
+					break
+				}
+				switch x := tok.(type) {
+				case xml.StartElement:
+					if x.Name.Local == "si" {
+						inSI = true
+						cur.Reset()
+					} else if x.Name.Local == "t" && inSI {
+						inT = true
+					}
+				case xml.CharData:
+					if inSI && inT {
+						cur.Write(x)
+					}
+				case xml.EndElement:
+					if x.Name.Local == "t" {
+						inT = false
+					} else if x.Name.Local == "si" && inSI {
+						shared = append(shared, cur.String())
+						inSI = false
+					}
+				}
+			}
+		}
+	}
+	// Workbook sheet names + rels mapping
+	rels := map[string]string{}
+	if rf := files["xl/_rels/workbook.xml.rels"]; rf != nil {
+		if rb, err := readZipFile(rf); err == nil {
+			var doc struct {
+				Rels []struct {
+					ID     string `xml:"Id,attr"`
+					Target string `xml:"Target,attr"`
+				} `xml:"Relationship"`
+			}
+			if xml.Unmarshal(rb, &doc) == nil {
+				for _, r := range doc.Rels {
+					tgt := strings.TrimPrefix(strings.ReplaceAll(r.Target, "\\", "/"), "/")
+					if !strings.HasPrefix(tgt, "xl/") {
+						tgt = "xl/" + tgt
+					}
+					rels[r.ID] = tgt
+				}
+			}
+		}
+	}
+	type sheetMeta struct {
+		Name string
+		Path string
+	}
+	var metas []sheetMeta
+	if wf := files["xl/workbook.xml"]; wf != nil {
+		if wb, err := readZipFile(wf); err == nil {
+			dec := xml.NewDecoder(bytes.NewReader(wb))
+			for {
+				tok, err := dec.Token()
+				if err != nil {
+					break
+				}
+				if se, ok := tok.(xml.StartElement); ok && se.Name.Local == "sheet" {
+					var nm, rid string
+					for _, a := range se.Attr {
+						if a.Name.Local == "name" {
+							nm = a.Value
+						} else if a.Name.Local == "id" {
+							rid = a.Value
+						}
+					}
+					p := rels[rid]
+					if p != "" && nm != "" {
+						metas = append(metas, sheetMeta{Name: nm, Path: p})
+					}
+				}
+			}
+		}
+	}
+	if len(metas) == 0 {
+		var wsPaths []string
+		for k := range files {
+			if strings.HasPrefix(k, "xl/worksheets/") && strings.HasSuffix(k, ".xml") {
+				wsPaths = append(wsPaths, k)
+			}
+		}
+		sort.Strings(wsPaths)
+		for i, p := range wsPaths {
+			metas = append(metas, sheetMeta{Name: fmt.Sprintf("Sheet%d", i+1), Path: p})
+		}
+	}
+
+	out := map[string][][]string{}
+	var order []string
+	for _, sm := range metas {
+		zf := files[sm.Path]
+		if zf == nil {
+			continue
+		}
+		sb, err := readZipFile(zf)
+		if err != nil {
+			continue
+		}
+		dec := xml.NewDecoder(bytes.NewReader(sb))
+		var rows [][]string
+		var curRow []string
+		var inC, inV, inT bool
+		var cType, cRef string
+		var valBuf strings.Builder
+		for {
+			tok, err := dec.Token()
+			if err != nil {
+				break
+			}
+			switch x := tok.(type) {
+			case xml.StartElement:
+				switch x.Name.Local {
+				case "row":
+					curRow = nil
+				case "c":
+					inC = true
+					cType, cRef = "", ""
+					valBuf.Reset()
+					for _, a := range x.Attr {
+						if a.Name.Local == "t" {
+							cType = a.Value
+						} else if a.Name.Local == "r" {
+							cRef = a.Value
+						}
+					}
+				case "v":
+					if inC {
+						inV = true
+						valBuf.Reset()
+					}
+				case "t":
+					if inC {
+						inT = true
+					}
+				}
+			case xml.CharData:
+				if inC && (inV || inT) {
+					valBuf.Write(x)
+				}
+			case xml.EndElement:
+				switch x.Name.Local {
+				case "v":
+					inV = false
+				case "t":
+					inT = false
+				case "c":
+					if inC {
+						txt := valBuf.String()
+						if cType == "s" {
+							if idx, err := strconv.Atoi(strings.TrimSpace(txt)); err == nil && idx >= 0 && idx < len(shared) {
+								txt = shared[idx]
+							}
+						} else if cType == "b" {
+							if strings.TrimSpace(txt) == "1" {
+								txt = "TRUE"
+							} else {
+								txt = "FALSE"
+							}
+						}
+						col := colIndexFromRef(cRef)
+						if col < 0 {
+							col = len(curRow)
+						}
+						for len(curRow) <= col {
+							curRow = append(curRow, "")
+						}
+						curRow[col] = strings.TrimSpace(txt)
+						inC = false
+					}
+				case "row":
+					hasData := false
+					for _, cell := range curRow {
+						if cell != "" {
+							hasData = true
+							break
+						}
+					}
+					if hasData {
+						rows = append(rows, curRow)
+					}
+				}
+			}
+		}
+		if len(rows) > 0 {
+			order = append(order, sm.Name)
+			out[sm.Name] = rows
+		}
+	}
+	if len(order) == 0 {
+		return nil, nil, bad("No readable worksheet rows found in Excel file")
+	}
+	return order, out, nil
 }
